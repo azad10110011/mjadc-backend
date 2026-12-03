@@ -49,6 +49,8 @@ $router->post('/api/principal/staff', function () {
         'permanent_address' => $data['permanent_address'] ?? null,
         'pds_id' => $data['pds_id'] ?? null,
         'mpo_index' => $data['mpo_index'] ?? null,
+        'blood_group' => $data['blood_group'] ?? null,
+        'emergency_contact' => $data['emergency_contact'] ?? null,
     ]);
 
     Response::created(['id' => $staffId, 'temp_password' => $tempPw], $tempPw ? 'Staff added. Temporary password: ' . $tempPw : 'Staff added successfully');

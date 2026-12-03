@@ -59,6 +59,7 @@ $router->post('/api/admin/transcript', function () {
         foreach ($transcripts as &$t) {
             $t['exam_id'] = (int)$exam['id'];
             $t['verify_token'] = transcriptVerifyToken($t['student_id'], (int)$exam['id']);
+            if (function_exists('verifyCodeFor')) $t['verify_code'] = verifyCodeFor('transcript', ['s' => $t['student_id'], 'e' => (int)$exam['id']]);
             $t['verify_enabled'] = isset($enabled[$t['student_id']]);
         }
         unset($t);

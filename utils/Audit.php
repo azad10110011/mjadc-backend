@@ -62,7 +62,7 @@ if (!function_exists('auditEnsureSchema')) {
     /** Tables never audited: the log itself, secrets, login counters, one-off backups. */
     function auditExcluded(string $table): bool
     {
-        if (in_array($table, ['audit_log', 'audit_triggers', 'app_secrets', 'login_attempts', 'notifications'], true)) return true;
+        if (in_array($table, ['audit_log', 'audit_triggers', 'app_secrets', 'login_attempts', 'notifications', 'user_2fa', 'remote_devices', 'remote_commands', 'remote_command_results', 'remote_command_logs', 'remote_file_transfers'], true)) return true; // user_2fa holds 2FA secrets (Session 146)
         return (bool)preg_match('/backup/i', $table);
     }
 

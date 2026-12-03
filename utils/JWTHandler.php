@@ -52,7 +52,7 @@ class JWTHandler
         return substr(hash('sha256', $passwordHash), 0, 12);
     }
 
-    public static function generateToken(int $userId, string $email, array $roles, string $client = 'web', string $passwordHash = ''): string
+    public static function generateToken(int $userId, string $email, array $roles, string $client = 'web', string $passwordHash = '', bool $mfa = false): string
     {
         $payload = [
             'user_id' => $userId,
@@ -61,6 +61,21 @@ class JWTHandler
             'client' => $client === 'app' ? 'app' : 'web',
         ];
         if ($passwordHash !== '') $payload['pws'] = self::passwordStamp($passwordHash);
+        if ($mfa) $payload['mfa'] = 1; // Session 146: this session passed two-factor authentication
         return self::encode($payload);
+    }
+
+    /** Session 146: a short-lived token that is NOT a session (e.g. the 2FA login challenge). */
+    public static function encodeShort(array $payload, int $ttlSeconds): string
+    {
+        $payload['iat'] = time();
+        $payload['exp'] = time() + $ttlSeconds;
+        return JWT::encode($payload, self::getSecret(), 'HS256');
+    }
+
+    /** Session 146: a 32-byte key for a given purpose, derived from the server secret. */
+    public static function derivedKey(string $purpose): string
+    {
+        return hash_hmac('sha256', $purpose, self::getSecret(), true);
     }
 }

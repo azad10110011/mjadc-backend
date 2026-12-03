@@ -185,7 +185,7 @@ function cardSanitizeLayout(array $in, string $audience): array
             'h' => $num($e['h'] ?? 6, 0.3, 350, 6),
             'z' => (int)$num($e['z'] ?? 2, 0, 999, 2),
             'fontSize' => $num($e['fontSize'] ?? 8, 3, 72, 8),
-            'align' => in_array($e['align'] ?? 'left', ['left', 'center', 'right'], true) ? $e['align'] : 'left',
+            'align' => in_array($e['align'] ?? 'left', ['left', 'center', 'right'], true) ? ($e['align'] ?? 'left') : 'left',
             'color' => $color($e['color'] ?? '#374151', '#374151'),
         ];
         if (!empty($e['bold'])) $el['bold'] = true;
@@ -253,6 +253,7 @@ function cardSamplePerson(string $audience, int $personId = 0): array
     $p = $p ?: [];
     if (!$p) $p = ['id' => 0, 'name' => 'Sample Name', 'designation' => 'Sample', 'student_id' => '000000', 'class' => 'XII', 'blood_group' => 'O+'];
     $p['verify_token'] = cardVerifyToken($audience, (int)($p['id'] ?? 0));
+    if (function_exists('verifyCodeFor')) $p['verify_code'] = verifyCodeFor('id', ['a' => $audience, 'id' => (int)($p['id'] ?? 0)]);
     $p['expire_date'] = cardExpiryFor($audience, (int)($p['id'] ?? 0));
     return $p;
 }}

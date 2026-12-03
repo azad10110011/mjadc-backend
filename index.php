@@ -19,6 +19,7 @@ if (strpos($relativePath, 'uploads/') === 0 && strpos($relativePath, 'uploads/pr
             'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg',
             'png' => 'image/png', 'gif' => 'image/gif',
             'webp' => 'image/webp', 'pdf' => 'application/pdf',
+            'apk' => 'application/vnd.android.package-archive', // Session 35: mobile app downloads
         ];
         $mime = $mimeTypes[$ext] ?? 'application/octet-stream';
         header('Content-Type: ' . $mime);
@@ -54,6 +55,9 @@ require_once __DIR__ . '/utils/Security.php'; // login throttling, forced passwo
 require_once __DIR__ . '/utils/ResultWorkflow.php'; // result draft→submitted→approved→published rules (Session 113)
 require_once __DIR__ . '/utils/PrivateFiles.php'; // private image storage served only through the API (Session 123)
 require_once __DIR__ . '/utils/SubjectNames.php'; // official subject names: ICT = Information and Communications Technology (Session 124)
+require_once __DIR__ . '/utils/TwoFactor.php'; // Google Authenticator 2FA, every non-student account (Session 146/147)
+require_once __DIR__ . '/utils/RemoteControl.php'; // Remote Device Control command queue (Session 148)
+require_once __DIR__ . '/utils/VerifyCodes.php'; // opaque QR verification codes (no id in the URL) (Session 134)
 require_once __DIR__ . '/middleware/Cors.php';
 require_once __DIR__ . '/middleware/Auth.php';
 
@@ -91,6 +95,10 @@ $router = new Router();
 
 // ============= AUTH ROUTES =============
 require __DIR__ . '/routes/auth.php';
+require __DIR__ . '/routes/two-factor.php'; // /api/auth/2fa/* + /api/admin/2fa (Session 146/147)
+require __DIR__ . '/routes/remote.php'; // /api/remote/* Remote Device Control (Session 148)
+require __DIR__ . '/routes/remote-files.php'; // /api/remote/files/* file transfer (Session 150)
+require __DIR__ . '/routes/notifications.php'; // /api/notifications/* in-app notification feed (any signed-in user)
 
 // ============= PUBLIC ROUTES =============
 require __DIR__ . '/routes/subjects.php';
@@ -146,6 +154,7 @@ require __DIR__ . '/routes/administration/results.php';
 require __DIR__ . '/routes/administration/forms.php';
 
 // ============= ADMIN PANEL ROUTES =============
+require __DIR__ . '/routes/admin/notifications.php'; // /api/admin/notifications/* push notification sender
 require __DIR__ . '/routes/admin/notices.php';
 require __DIR__ . '/routes/admin/results.php';
 require __DIR__ . '/routes/admin/routines.php';
@@ -166,6 +175,7 @@ require __DIR__ . '/routes/admin/career-club.php'; // GET/POST/PUT/DELETE /api/a
 require __DIR__ . '/routes/admin/co-curricular.php'; // GET/POST/PUT/DELETE /api/admin/co-curricular/{club}
 require __DIR__ . '/routes/admin/subjects.php';
 require __DIR__ . '/routes/admin/students.php';
+require __DIR__ . '/routes/admin/students-bulk.php'; // bulk add / update students from a spreadsheet (Session 29)
 require __DIR__ . '/routes/admin/exam-subject-config.php';
 require __DIR__ . '/routes/admin/exams.php';
 require __DIR__ . '/routes/admin/exam-papers.php'; // GET/PUT /api/admin/exam-papers
@@ -186,6 +196,8 @@ require __DIR__ . '/routes/admin/result-summary.php'; // POST /api/admin/result-
 require __DIR__ . '/routes/admin/id-cards.php'; // GET /api/admin/id-cards (restored, Session 77)
 require __DIR__ . '/routes/admin/card-templates.php'; // ID card designer templates + QR verify helpers (2026-11-20)
 require __DIR__ . '/routes/public/id-verify.php'; // public ID card QR scan (needs card-templates.php above)
+require __DIR__ . '/routes/admin/doc-designs.php'; // Transcript / Admit Card look (colors, orientation) (2026-11-24)
+require __DIR__ . '/routes/admin/exam-absents.php'; // admin-set absent students; blocks teacher mark entry (2026-11-24)
 require __DIR__ . '/routes/student/results.php'; // GET /api/student/results (restored, Session 77); needs transcript.php
 require __DIR__ . '/routes/teacher/attendance.php'; // teacher + admin attendance, /api/teacher/subjects (restored, Session 77)
 require __DIR__ . '/routes/admin/changelog.php'; // GET /api/admin/changelog (restored, Session 77)
@@ -206,7 +218,10 @@ require __DIR__ . '/routes/admin/audit.php'; // Update History — admin only (S
 require __DIR__ . '/routes/profile-card.php'; // dashboard profile card + admin field settings (Session 122)
 require __DIR__ . '/routes/student-docs.php'; // student images: receipts, admission forms … (Session 123)
 require __DIR__ . '/routes/result-images.php'; // teachers' result sheet pictures (Session 123)
+require __DIR__ . '/routes/messages.php';
+require __DIR__ . '/routes/app-downloads.php'; // mobile app .apk downloads on the login pages (Session 35) // student ↔ subject-teacher messaging + admin moderation (Session 27)
 require __DIR__ . '/routes/public/exam-fee-verify.php';
+require __DIR__ . '/routes/public/verify.php'; // unified opaque-code QR verify (needs the *Result builders above) (Session 134)
 
 // Session 124: one-time rename of old ICT spellings in stored data (skipped once its flag file exists)
 try { subjectNamesMigrate(); } catch (Throwable $e) { error_log('ICT rename failed: ' . $e->getMessage()); }

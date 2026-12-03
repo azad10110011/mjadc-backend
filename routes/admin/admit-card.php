@@ -20,7 +20,7 @@ if (!function_exists('examFormStudents')) {
             $where .= ' AND s.student_group = ?';
             $params[] = $groupFilter;
         }
-        return Database::fetchAll(
+        $rows = Database::fetchAll(
             "SELECT s.id AS sid, s.user_id, s.student_id, s.name, s.name_bn, s.father_name, s.mother_name,
                     s.date_of_birth, s.registration_no, s.class, s.section,
                     s.student_group, s.student_type, s.academic_session, s.class_roll,
@@ -30,6 +30,16 @@ if (!function_exists('examFormStudents')) {
              ORDER BY s.class_roll + 0, s.student_id",
             $params
         );
+        // Opaque QR code per student+exam — the printed admit-card QR carries this, never student_id (Session 134).
+        $year = (int)($data['year'] ?? 0);
+        $examName = (string)($data['exam_name'] ?? '');
+        if ($year && $examName !== '' && function_exists('verifyCodeFor')) {
+            foreach ($rows as &$r) {
+                $r['verify_code'] = verifyCodeFor('admit', ['s' => $r['student_id'], 'y' => $year, 'x' => $examName]);
+            }
+            unset($r);
+        }
+        return $rows;
     }
 }
 

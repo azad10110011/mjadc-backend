@@ -15,6 +15,10 @@ class Auth
 
         try {
             $decoded = JWTHandler::decode($token);
+            // Session 146: a 2FA login challenge (or any purpose token) is never a session.
+            if (isset($decoded->purpose) || empty($decoded->user_id)) {
+                return null;
+            }
             $user = Database::fetch(
                 "SELECT u.*, GROUP_CONCAT(ur.role) as roles 
                  FROM users u 
@@ -34,6 +38,13 @@ class Auth
             }
 
             $user['roles'] = $user['roles'] ? explode(',', $user['roles']) : [];
+            // Session 146: an admin who has 2FA (or must have it) needs a session that passed 2FA.
+            // This also ends older sessions (e.g. 1-year app tokens) once 2FA is turned on.
+            $mfa = !empty($decoded->mfa);
+            if (function_exists('twofaSessionAllowed') && !twofaSessionAllowed($user, $mfa)) {
+                return null;
+            }
+            $user['_token_mfa'] = $mfa;
             // Session 121: changes made in this request are recorded under this user in Update History
             if (function_exists('auditSetUser')) {
                 try { auditSetUser($user); auditPeriodicSync(); } catch (\Throwable $e) { /* never block the request */ }

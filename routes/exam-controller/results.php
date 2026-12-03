@@ -61,12 +61,15 @@ $router->post('/api/exam-controller/results/upload', function () {
     }
 
     $markRule = duesSettings()['mark_entry']; // Session 100: admin fee rule for mark entry
+    // Session 140: students the admin marked absent for this exam + subject cannot receive marks.
+    $absentIds = function_exists('examAbsentIdsFor') ? examAbsentIdsFor((int)$examId, (string)$data['subject']) : [];
     foreach ($marks as $mark) {
         $student = Database::fetch(
             "SELECT id, user_id, class FROM students WHERE student_id = ? AND class = ?",
             [$mark['student_id'], $data['class']]
         );
         if (!$student) continue;
+        if (isset($absentIds[(int)$student['id']])) continue; // admin marked absent — no marks
         if ($markRule !== 'all') {
             $st = duesStatusFor([$student], (int)$data['year'], (string)$data['exam_name']);
             if (!duesMatches($st[(int)$student['id']] ?? null, $markRule)) continue;
@@ -133,7 +136,7 @@ $router->get('/api/exam-controller/results/detail', function () {
 
     $results = Database::fetchAll(
         "SELECT er.id, s.student_id, s.name, er.mcq, er.cq, er.practical,
-                er.total, er.grade, er.gpa, er.status
+                er.total, er.grade, er.gpa, er.status, er.parts_data, er.absent_in
          FROM exam_results er
          JOIN students s ON er.student_id = s.id
          JOIN exams e ON er.exam_id = e.id
@@ -141,6 +144,29 @@ $router->get('/api/exam-controller/results/detail', function () {
          ORDER BY s.student_id",
         [$examName, $subject, $class]
     );
+
+    // Session 144: the real marks live in parts_data ({"CQ":44,"MCQ":22,"Practical":15}). Rows saved by
+    // the old teacher upload have 0 in the cq/mcq/practical columns, so derive them from parts_data
+    // (case-insensitive) and repair the stored columns once.
+    foreach ($results as &$r) {
+        $parts = json_decode((string)($r['parts_data'] ?? ''), true);
+        $absent = json_decode((string)($r['absent_in'] ?? ''), true);
+        $absentLower = is_array($absent) ? array_map(fn($a) => strtolower(trim((string)$a)), $absent) : [];
+        $lower = [];
+        if (is_array($parts)) foreach ($parts as $k => $v) $lower[strtolower(trim((string)$k))] = $v;
+        $fix = [];
+        foreach (['cq', 'mcq', 'practical'] as $col) {
+            if (array_key_exists($col, $lower)) {
+                $val = round((float)$lower[$col], 2);
+                if (abs((float)$r[$col] - $val) > 0.001) $fix[$col] = $val;
+                $r[$col] = $val;
+            }
+            $r[$col . '_absent'] = in_array($col, $absentLower, true);
+        }
+        if ($fix) Database::update('exam_results', $fix, 'id = ?', ['id' => $r['id']]);
+        unset($r['parts_data'], $r['absent_in']);
+    }
+    unset($r);
 
     Response::success($results);
 });
@@ -193,12 +219,14 @@ $router->post('/api/exam-controller/results/approve-batch', function () {
         Response::validationError(['Missing filter parameters']);
     }
 
-    $updated = Database::update(
-        'exam_results er JOIN exams e ON er.exam_id = e.id',
-        ['er.status' => 'approved', 'er.approved_by' => $user['id']],
-        'e.exam_name = ? AND er.subject = ? AND e.class = ? AND er.status = ?',
-        ['exam_name' => $examName, 'subject' => $subject, 'class' => $class, 'status' => 'submitted'] // Session 113: approve submitted rows
-    );
+    // Session 145: raw query — Database::update() backtick-quotes column names, so the aliased
+    // `er.status` became an unknown column "er.status" (SQLSTATE 42S22) and Approve failed.
+    $updated = Database::query(
+        "UPDATE exam_results er JOIN exams e ON er.exam_id = e.id
+         SET er.status = 'approved', er.approved_by = ?
+         WHERE e.exam_name = ? AND er.subject = ? AND e.class = ? AND er.status = 'submitted'",
+        [$user['id'], $examName, $subject, $class] // Session 113: approve submitted rows only
+    )->rowCount();
 
     Response::success(['updated' => $updated], "{$updated} results approved");
 });

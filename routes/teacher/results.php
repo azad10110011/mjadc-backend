@@ -283,8 +283,17 @@ function teacherResultTakesSubject(array $st, string $subjectName, ?string $pape
  * (Admin -> Users -> "Assign Result Management Subjects (Exam Marks)" -> teacher_subjects.type='result').
  * Returns null when the viewer is not a plain teacher (exam_controller sees every subject).
  */
-function teacherResultAssignedSubjects(array $user): ?array
+function teacherResultAssignedSubjects(array $user, bool $actingAsExamController = false): ?array
 {
+    // A user working inside the Exam Controller panel (asserted by the caller) who really holds the
+    // exam_controller role is unrestricted — an EC manages every subject, even if they also teach.
+    if ($actingAsExamController && in_array('exam_controller', $user['roles'] ?? [], true)) {
+        return null;
+    }
+    // Admin (Admin › Upload Result, Session 34) manages every subject too, even if the admin also teaches.
+    if ($actingAsExamController && function_exists('resultIsAdmin') && resultIsAdmin($user)) {
+        return null;
+    }
     // Only viewers WITHOUT the teacher role (e.g. a pure exam_controller) are unrestricted;
     // anyone who teaches is limited to the subjects assigned to them.
     if (!in_array('teacher', $user['roles'] ?? [], true)) {
@@ -303,7 +312,9 @@ function teacherResultAssignedSubjects(array $user): ?array
 
 // GET /api/teacher/results/exam-subjects - Returns only subjects configured for the selected exam
 $router->get('/api/teacher/results/exam-subjects', function () {
-    $user = Auth::requireAnyRole(['teacher', 'exam_controller']);
+    // admin is included so the Result Images page can list every subject for admin/EC uploads.
+    // teacherResultAssignedSubjects() returns null (unrestricted) for a non-teacher, so admin sees all.
+    $user = Auth::requireAnyRole(['teacher', 'exam_controller', 'admin']);
 
     $year = (int)($_GET['year'] ?? 0);
     $class = trim($_GET['class'] ?? '');
@@ -316,7 +327,7 @@ $router->get('/api/teacher/results/exam-subjects', function () {
     $items = teacherResultGetConfiguredItems($year, $class, $examName);
 
     // Plain teachers only see exam-configured subjects they were assigned for result management
-    $assigned = teacherResultAssignedSubjects($user);
+    $assigned = teacherResultAssignedSubjects($user, ($_GET['as_ec'] ?? '') === '1');
     if ($assigned !== null) {
         $items = array_values(array_filter($items, function ($item) use ($assigned) {
             foreach ($assigned as $a) {
@@ -340,7 +351,7 @@ $router->get('/api/teacher/results/subjects', function () {
 
 // GET /api/teacher/results/load-students - Loads enrolled students for the selected subject
 $router->get('/api/teacher/results/load-students', function () {
-    $user = Auth::requireAnyRole(['teacher', 'exam_controller']);
+    $user = Auth::requireAnyRole(['teacher', 'exam_controller', 'admin']);
 
     $year = (int)($_GET['year'] ?? 0);
     $class = trim($_GET['class'] ?? '');
@@ -357,7 +368,7 @@ $router->get('/api/teacher/results/load-students', function () {
     $configuredItems = teacherResultGetConfiguredItems($year, $class, $examName);
 
     // Teachers may only load students for subjects assigned to them for result management
-    $assigned = teacherResultAssignedSubjects($user);
+    $assigned = teacherResultAssignedSubjects($user, ($_GET['as_ec'] ?? '') === '1');
     if ($assigned !== null) {
         $configuredItems = array_values(array_filter($configuredItems, function ($item) use ($assigned) {
             foreach ($assigned as $a) {
@@ -469,7 +480,7 @@ $router->get('/api/teacher/results/load-students', function () {
         $placeholders = implode(', ', array_fill(0, count($subjectKeys), '?'));
         // NOTE: exam_results has no is_absent column; absence is stored in absent_in (JSON).
         $marksData = Database::fetchAll(
-            "SELECT student_id, cq, mcq, practical, total, grade, gpa, parts_data, absent_in
+            "SELECT id, student_id, cq, mcq, practical, total, grade, gpa, parts_data, absent_in, status
              FROM exam_results
              WHERE exam_id = ? AND subject IN ({$placeholders})",
             array_merge([$examId], $subjectKeys)
@@ -479,10 +490,16 @@ $router->get('/api/teacher/results/load-students', function () {
         }
     }
 
+    // Session 132: students the admin marked absent for this exam + subject (teacher cannot enter their marks).
+    $adminAbsentIds = ($examId && function_exists('examAbsentIdsFor')) ? examAbsentIdsFor((int)$examId, (string)$subjectToMatch) : [];
+    // Session 140: admin toggle — hide absent students entirely, or show them locked (default).
+    $absentHidden = function_exists('examAbsentVisibility') ? (examAbsentVisibility() === 'hide') : false;
+
     // Class students ordered Science -> Business -> Humanities -> roll
     $allStudents = teacherResultFetchClassStudents($class, $group);
     // Session 100: admin rule — which students subject teachers / exam controller may enter marks for
-    $markRule = duesSettings()['mark_entry'];
+    // (the admin's own entry is never limited by it — Session 34)
+    $markRule = resultIsAdmin($user) ? 'all' : duesSettings()['mark_entry'];
     [$allStudents, , $hiddenDue] = duesFilterRows($allStudents, $year, $examName, $markRule);
 
     $result = [];
@@ -490,6 +507,11 @@ $router->get('/api/teacher/results/load-students', function () {
         $existing = $existingMarks[$s['id']] ?? null;
 
         if (!teacherResultTakesSubject($s, $subjectToMatch, $paperToMatch, $existing !== null)) {
+            continue;
+        }
+
+        // Session 140: when the admin chose to HIDE absent students, drop them from the list entirely.
+        if ($absentHidden && isset($adminAbsentIds[(int)$s['id']])) {
             continue;
         }
 
@@ -520,6 +542,9 @@ $router->get('/api/teacher/results/load-students', function () {
             'subject_id' => $subjectIdToMatch,
             'paper_name' => $paperToMatch,
             'subject_key' => $subjectKey,
+            // Session 138: the row id + stage so the teacher UI can show status and lock submitted rows.
+            'result_id' => $existing ? (int)$existing['id'] : null,
+            'status' => $existing ? (string)$existing['status'] : null,
             'cq' => $existing ? $existing['cq'] : 0,
             'mcq' => $existing ? $existing['mcq'] : 0,
             'practical' => $existing ? $existing['practical'] : 0,
@@ -527,6 +552,7 @@ $router->get('/api/teacher/results/load-students', function () {
             'grade' => $existing ? $existing['grade'] : '',
             'gpa' => $existing ? $existing['gpa'] : 0,
             'is_absent' => (bool)$isAbsent,
+            'admin_absent' => isset($adminAbsentIds[(int)$s['id']]),
             'parts_data' => $partsData,
             'absent_in' => $absentIn,
         ];
@@ -547,7 +573,7 @@ $router->get('/api/teacher/results/load-students', function () {
 
 // POST /api/teacher/results/upload - Upload and save results for exam-configured subject
 $router->post('/api/teacher/results/upload', function () {
-    $user = Auth::requireAnyRole(['teacher', 'exam_controller']);
+    $user = Auth::requireAnyRole(['teacher', 'exam_controller', 'admin']);
 
     $data = json_decode(file_get_contents('php://input'), true);
     $year = $data['year'] ?? '';
@@ -567,7 +593,7 @@ $router->post('/api/teacher/results/upload', function () {
     $configuredItems = teacherResultGetConfiguredItems((int)$year, $class, $examName);
 
     // Teachers may only save marks for subjects assigned to them for result management
-    $assigned = teacherResultAssignedSubjects($user);
+    $assigned = teacherResultAssignedSubjects($user, !empty($data['as_ec']));
     if ($assigned !== null) {
         $configuredItems = array_values(array_filter($configuredItems, function ($item) use ($assigned) {
             foreach ($assigned as $a) {
@@ -641,8 +667,8 @@ $router->post('/api/teacher/results/upload', function () {
         }
     }
 
-    // Session 100: marks can only be entered for students allowed by the admin's fee rule
-    $markRule = duesSettings()['mark_entry'];
+    // Session 100: marks can only be entered for students allowed by the admin's fee rule (not for the admin)
+    $markRule = resultIsAdmin($user) ? 'all' : duesSettings()['mark_entry'];
     $allowedIds = null;
     if ($markRule !== 'all') {
         $codes = array_values(array_unique(array_filter(array_map(fn($m) => (string)($m['student_id'] ?? ''), $marks))));
@@ -651,11 +677,15 @@ $router->post('/api/teacher/results/upload', function () {
         $allowedIds = [];
         foreach ($rows as $r) if (duesMatches($st[(int)$r['id']] ?? null, $markRule)) $allowedIds[(int)$r['id']] = true;
     }
+    // Session 132: students the admin marked absent for this exam + subject cannot receive marks.
+    $absentIds = function_exists('examAbsentIdsFor') ? examAbsentIdsFor((int)$examId, $subject) : [];
+    $skippedAbsent = 0;
     $skippedDue = 0;
     $skippedLocked = 0; // Session 113: rows the uploader may no longer edit (already submitted/approved/published)
     // New rows land at this stage: a teacher's entry starts as draft; an Exam Controller entering marks
     // directly puts them straight into the EC review queue (submitted).
-    $newStatus = in_array('exam_controller', (array)($user['roles'] ?? []), true) ? 'submitted' : 'draft';
+    // Admin entry (Session 34) also goes to the EC review queue.
+    $newStatus = (in_array('exam_controller', (array)($user['roles'] ?? []), true) || resultIsAdmin($user)) ? 'submitted' : 'draft';
 
     $saved = 0;
     foreach ($marks as $m) {
@@ -672,12 +702,20 @@ $router->post('/api/teacher/results/upload', function () {
             $skippedDue++;
             continue;
         }
+        if (isset($absentIds[(int)$student['id']])) {
+            $skippedAbsent++;
+            continue; // admin marked this student absent for this subject — no marks allowed
+        }
 
         $partsData = $m['parts_data'] ?? [];
         $absentIn = $m['absent_in'] ?? [];
-        $cq = (float)($m['cq'] ?? ($partsData['cq'] ?? 0));
-        $mcq = (float)($m['mcq'] ?? ($partsData['mcq'] ?? 0));
-        $practical = (float)($m['practical'] ?? ($partsData['practical'] ?? 0));
+        // Session 144: part names are "CQ" / "MCQ" / "Practical" — match case-insensitively. The old
+        // lowercase-only lookup stored 0 in the cq/mcq/practical columns (Approve Result showed 0s).
+        $lowerParts = [];
+        foreach ((array)$partsData as $pk => $pv) $lowerParts[strtolower(trim((string)$pk))] = $pv;
+        $cq = (float)($m['cq'] ?? ($lowerParts['cq'] ?? 0));
+        $mcq = (float)($m['mcq'] ?? ($lowerParts['mcq'] ?? 0));
+        $practical = (float)($m['practical'] ?? ($lowerParts['practical'] ?? 0));
 
         if (!empty($partConfigs)) {
             $total = 0;
@@ -755,11 +793,13 @@ $router->post('/api/teacher/results/upload', function () {
     }
 
     $notes = [];
+    if ($skippedAbsent) $notes[] = "$skippedAbsent marked absent by admin (no marks allowed)";
     if ($skippedDue) $notes[] = "$skippedDue skipped (fee rule)";
     if ($skippedLocked) $notes[] = "$skippedLocked locked (already submitted/approved)";
     Response::success([
         'message' => 'Results saved' . ($notes ? ' — ' . implode(', ', $notes) : ''),
         'saved_count' => $saved,
+        'skipped_absent' => $skippedAbsent,
         'skipped_due' => $skippedDue,
         'skipped_locked' => $skippedLocked,
         'subject_key' => $subjectKey,

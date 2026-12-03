@@ -258,3 +258,116 @@ $router->get('/api/teacher/attendance/dates', function () {
         [$teacherId, $subject, $class]
     ));
 });
+
+// ---------------------------------------------------------------------------------------------
+// Attendance reports (Session 30) — Teacher/Admin → Attendance Report (PDF / Excel built in browser).
+
+if (!function_exists('attRange')) {
+/** Validated optional from/to (YYYY-MM-DD) → [sqlFragment, params]. */
+function attRange(string $col = 'ta.`date`'): array {
+    $sql = ''; $p = [];
+    foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
+        $v = trim((string)($_GET[$k] ?? ''));
+        if ($v === '') continue;
+        $d = DateTime::createFromFormat('!Y-m-d', $v);
+        if (!$d || $d->format('Y-m-d') !== $v) Response::validationError(["$k must be a date (YYYY-MM-DD)"]);
+        $sql .= " AND $col $op ?"; $p[] = $v;
+    }
+    return [$sql, $p];
+}}
+
+// GET /api/teacher/attendance/report?subject=&class=[&from=&to=][&teacher_id=]
+// Day-by-day register for one subject + class. Teacher: own records only.
+// Admin: all teachers of that subject (or one, with teacher_id). Two teachers on the same day = one class
+// (present if marked present by either).
+$router->get('/api/teacher/attendance/report', function () {
+    $user = Auth::requireAnyRole(['teacher', 'exam_controller', 'admin']);
+    $subject = trim((string)($_GET['subject'] ?? ''));
+    $class = trim((string)($_GET['class'] ?? ''));
+    if ($subject === '' || $class === '') Response::validationError(['subject and class are required']);
+
+    $where = 'ta.subject = ? AND ta.class = ?';
+    $params = [$subject, $class];
+    $isAdmin = in_array('admin', $user['roles']);
+    if (!$isAdmin || !empty($_GET['teacher_id'])) {
+        $tid = attendanceTeacherId($user);
+        if (!$tid) Response::success(['dates' => [], 'students' => []]);
+        $where .= ' AND ta.teacher_id = ?'; $params[] = $tid;
+    }
+    [$rs, $rp] = attRange();
+    $where .= $rs; $params = array_merge($params, $rp);
+
+    $rows = Database::fetchAll(
+        "SELECT ta.student_id AS sid, ta.`date` AS d, MAX(ta.status = 'present') AS p
+         FROM teacher_attendance ta WHERE $where GROUP BY ta.student_id, ta.`date`",
+        $params
+    );
+    $dates = []; $marks = [];
+    foreach ($rows as $r) {
+        $dates[$r['d']] = true;
+        $marks[(int)$r['sid']][$r['d']] = ((int)$r['p']) ? 'P' : 'A';
+    }
+    ksort($dates);
+    $students = [];
+    if ($marks) {
+        $ids = array_keys($marks);
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $students = Database::fetchAll(
+            "SELECT id, student_id, name, student_group, class_roll FROM students WHERE id IN ($in) ORDER BY student_id",
+            $ids
+        );
+        foreach ($students as &$s) $s['marks'] = (object)($marks[(int)$s['id']] ?? []);
+        unset($s);
+    }
+    Response::success(['dates' => array_keys($dates), 'students' => $students]);
+});
+
+// GET /api/admin/attendance/subjects[?class=] – subjects that have attendance records (admin)
+$router->get('/api/admin/attendance/subjects', function () {
+    Auth::requireRole('admin');
+    $class = trim((string)($_GET['class'] ?? ''));
+    $rows = $class !== ''
+        ? Database::fetchAll("SELECT DISTINCT subject FROM teacher_attendance WHERE class = ? ORDER BY subject", [$class])
+        : Database::fetchAll("SELECT DISTINCT subject FROM teacher_attendance ORDER BY subject");
+    Response::success(array_values(array_column($rows, 'subject')));
+});
+
+// GET /api/admin/attendance/summary?class=[&group=&from=&to=] – every student × every subject (admin)
+// held = days that subject's attendance was taken for the student, attended = days present.
+$router->get('/api/admin/attendance/summary', function () {
+    Auth::requireRole('admin');
+    $class = trim((string)($_GET['class'] ?? ''));
+    if ($class === '') Response::validationError(['class is required']);
+    $where = 'ta.class = ?'; $params = [$class];
+    $group = trim((string)($_GET['group'] ?? ''));
+    if ($group !== '') { $where .= ' AND s.student_group = ?'; $params[] = $group; }
+    [$rs, $rp] = attRange();
+    $where .= $rs; $params = array_merge($params, $rp);
+
+    $rows = Database::fetchAll(
+        "SELECT ta.student_id AS sid, ta.subject,
+                COUNT(DISTINCT ta.`date`) AS held,
+                COUNT(DISTINCT CASE WHEN ta.status = 'present' THEN ta.`date` END) AS attended
+         FROM teacher_attendance ta JOIN students s ON s.id = ta.student_id
+         WHERE $where GROUP BY ta.student_id, ta.subject",
+        $params
+    );
+    $subjects = []; $cells = [];
+    foreach ($rows as $r) {
+        $subjects[$r['subject']] = true;
+        $cells[(int)$r['sid']][$r['subject']] = ['held' => (int)$r['held'], 'attended' => (int)$r['attended']];
+    }
+    ksort($subjects);
+    $students = [];
+    if ($cells) {
+        $ids = array_keys($cells);
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $students = Database::fetchAll(
+            "SELECT id, student_id, name, student_group, class_roll FROM students WHERE id IN ($in) ORDER BY student_id",
+            $ids
+        );
+        foreach ($students as &$s) $s['cells'] = (object)($cells[(int)$s['id']] ?? []);
+        unset($s);
+    }
+    Response::success(['subjects' => array_keys($subjects), 'students' => $students]);
+});

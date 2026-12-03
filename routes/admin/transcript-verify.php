@@ -185,7 +185,32 @@ $router->post('/api/admin/transcript-verify', function () {
         $enable ? 'Online verification enabled' : 'Online verification disabled');
 });
 
-// GET /api/public/transcript-verify?id=<student_id>&exam=<exam_id>&t=<token>   (no auth — QR scan)
+// Shared result builder — reused by the legacy token endpoint below and the opaque-code endpoint
+// (routes/public/verify.php, Session 134). Always reveals nothing unless verification is ON for this
+// student+exam and the result is not on hold. The QR always reflects the CURRENT result (rebuilt live).
+if (!function_exists('transcriptVerifyResult')) {
+function transcriptVerifyResult(string $code, int $examId): array
+{
+    $exam = Database::fetch("SELECT id, year, class, exam_name FROM exams WHERE id = ?", [$examId]);
+    if (!$exam) return ['verified' => false, 'message' => 'Invalid verification link'];
+    $enabled = transcriptVerifyEnabledSet($examId);
+    if (!isset($enabled[$code])) return ['verified' => false, 'message' => TRANSCRIPT_VERIFY_OFF_MSG];
+    $stu = Database::fetch("SELECT id, user_id, class FROM students WHERE student_id = ?", [$code]);
+    if ($stu) {
+        $dues = duesStatusFor([$stu], (int)$exam['year'], (string)$exam['exam_name']);
+        if (duesHeld($dues[(int)$stu['id']] ?? null)) return ['verified' => false, 'message' => 'This result is on hold. ' . TRANSCRIPT_VERIFY_OFF_MSG];
+    }
+    $list = transcriptBuild($exam, $code, '', true);
+    if (empty($list)) return ['verified' => false, 'message' => 'Transcript not found. ' . TRANSCRIPT_VERIFY_OFF_MSG];
+    $t = $list[0];
+    unset($t['date_of_birth'], $t['registration_no'], $t['optional_subject'], $t['custom']); // custom fields may hold personal details
+    $t['verified'] = true;
+    $t['verified_since'] = $enabled[$code];
+    return $t;
+}}
+
+// LEGACY endpoint (HMAC token) — kept so transcripts printed before the opaque-code switch still verify.
+//   GET /api/public/transcript-verify?id=<student_id>&exam=<exam_id>&t=<token>
 $router->get('/api/public/transcript-verify', function () {
     $code = trim($_GET['id'] ?? '');
     $examId = (int)($_GET['exam'] ?? 0);
@@ -196,32 +221,5 @@ $router->get('/api/public/transcript-verify', function () {
     if (!hash_equals(transcriptVerifyToken($code, $examId), $token)) {
         Response::error('Invalid verification link. ' . TRANSCRIPT_VERIFY_OFF_MSG, 404);
     }
-    $exam = Database::fetch("SELECT id, year, class, exam_name FROM exams WHERE id = ?", [$examId]);
-    if (!$exam) Response::error('Invalid verification link', 404);
-
-    $enabled = transcriptVerifyEnabledSet($examId);
-    if (!isset($enabled[$code])) {
-        // Deliberately reveal nothing about the student or the result.
-        Response::success(['verified' => false, 'message' => TRANSCRIPT_VERIFY_OFF_MSG]);
-    }
-
-    // Session 100: a result held for unpaid fees is not verified online either
-    $stu = Database::fetch("SELECT id, user_id, class FROM students WHERE student_id = ?", [$code]);
-    if ($stu) {
-        $dues = duesStatusFor([$stu], (int)$exam['year'], (string)$exam['exam_name']);
-        if (duesHeld($dues[(int)$stu['id']] ?? null)) {
-            Response::success(['verified' => false, 'message' => 'This result is on hold. ' . TRANSCRIPT_VERIFY_OFF_MSG]);
-        }
-    }
-
-    // The QR link is permanent; it always shows the CURRENT result, so a mark corrected after
-    // publishing is reflected on the next scan (rebuilt live from exam_results each time).
-    $list = transcriptBuild($exam, $code, '', true);
-    if (empty($list)) Response::error('Transcript not found. ' . TRANSCRIPT_VERIFY_OFF_MSG, 404);
-
-    $t = $list[0];
-    unset($t['date_of_birth'], $t['registration_no'], $t['optional_subject'], $t['custom']); // custom fields may hold personal details
-    $t['verified'] = true;
-    $t['verified_since'] = $enabled[$code];
-    Response::success($t);
+    Response::success(transcriptVerifyResult($code, $examId));
 });

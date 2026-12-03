@@ -25,8 +25,10 @@ $router->get('/api/admin/id-cards', function () {
     $expiryMap = function_exists('cardExpiryMap') ? cardExpiryMap($type) : ['default' => null, 'overrides' => []];
     $withToken = function ($row) use ($type, $expiryMap) {
         if ($row && function_exists('cardVerifyToken')) {
-            $row['verify_token'] = cardVerifyToken($type, (int)$row['id']);
             $pid = (int)$row['id'];
+            $row['verify_token'] = cardVerifyToken($type, $pid); // legacy HMAC (old printed cards)
+            // Opaque QR code — the printed QR carries this, never the id (Session 134).
+            if (function_exists('verifyCodeFor')) $row['verify_code'] = verifyCodeFor('id', ['a' => $type, 'id' => $pid]);
             $row['expire_date'] = array_key_exists($pid, $expiryMap['overrides']) ? $expiryMap['overrides'][$pid] : $expiryMap['default'];
         }
         return $row;

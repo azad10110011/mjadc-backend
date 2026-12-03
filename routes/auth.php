@@ -48,24 +48,38 @@ $router->post('/api/auth/login', function () {
     $roles = $user['roles'] ? explode(',', $user['roles']) : [];
     // Session 116: the mobile apps ask for a long-lived session ("client":"app").
     $client = (($data['client'] ?? '') === 'app') ? 'app' : 'web';
-    $token = JWTHandler::generateToken((int)$user['id'], $user['email'], $roles, $client, (string)$user['password_hash']);
 
-    unset($user['password_hash']);
+    // Session 146/147: accounts with 2FA (or when the admin setting requires it — never students) get a 5-minute challenge
+    // instead of a session. The session is issued by POST /api/auth/2fa/verify after a valid code.
+    if (twofaNeeded((int)$user['id'], $roles)) {
+        $user['roles'] = $roles;
+        $resp = [
+            'mfa_required' => true,
+            'challenge' => twofaChallengeToken($user, $client),
+            'setup_required' => !twofaIsEnabled((int)$user['id']),
+        ];
+        if ($resp['setup_required']) {
+            // 2FA is required but this account has not set it up yet: set it up now, at sign-in.
+            $secret = twofaStartSetup((int)$user['id']);
+            $resp['secret'] = $secret;
+            $resp['otpauth'] = twofaOtpauthUri($secret, (string)$user['email']);
+        }
+        Response::success($resp, 'Two-factor authentication required');
+    }
+
+    $token = JWTHandler::generateToken((int)$user['id'], $user['email'], $roles, $client, (string)$user['password_hash']);
     $user['roles'] = $roles;
-    $user['must_change_password'] = (int)($user['must_change_password'] ?? 0); // Session 112
-    $user['permissions'] = Permissions::effective($user); // Session 80: drives the dynamic sidebar
-    $user['permission_keys'] = array_column(Permissions::catalog(), 'key'); // which pages are permission-controlled
 
     Response::success([
         'token' => $token,
-        'user' => $user,
+        'user' => authUserPayload($user),
     ], 'Login successful');
 });
 
 // GET /api/auth/me
 $router->get('/api/auth/me', function () {
     $user = Auth::requireAuth();
-    unset($user['password_hash'], $user['_token_client'], $user['_token_iat']);
+    unset($user['password_hash'], $user['_token_client'], $user['_token_iat'], $user['_token_mfa']);
     $user['must_change_password'] = (int)($user['must_change_password'] ?? 0); // Session 112
     $user['permissions'] = Permissions::effective($user); // Session 80: drives the dynamic sidebar
     $user['permission_keys'] = array_column(Permissions::catalog(), 'key'); // which pages are permission-controlled
@@ -79,7 +93,7 @@ $router->post('/api/auth/refresh', function () {
     $user = Auth::requireAuth();
     $token = JWTHandler::generateToken(
         (int)$user['id'], (string)$user['email'], (array)$user['roles'],
-        (string)$user['_token_client'], (string)$user['password_hash']
+        (string)$user['_token_client'], (string)$user['password_hash'], !empty($user['_token_mfa'])
     );
     Response::success(['token' => $token], 'Session renewed');
 });
@@ -120,7 +134,7 @@ $router->post('/api/auth/change-password', function () {
     ], 'id = ?', ['id' => $user['id']]);
 
     // Session 116: the new password ends every other session; this device gets a fresh token.
-    $token = JWTHandler::generateToken((int)$user['id'], (string)$user['email'], (array)$user['roles'], (string)$user['_token_client'], $newHash);
+    $token = JWTHandler::generateToken((int)$user['id'], (string)$user['email'], (array)$user['roles'], (string)$user['_token_client'], $newHash, !empty($user['_token_mfa']));
     Response::success(['token' => $token], 'Password changed successfully');
 });
 

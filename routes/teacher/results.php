@@ -482,8 +482,12 @@ $router->get('/api/teacher/results/load-students', function () {
         $marksData = Database::fetchAll(
             "SELECT id, student_id, cq, mcq, practical, total, grade, gpa, parts_data, absent_in, status
              FROM exam_results
-             WHERE exam_id = ? AND subject IN ({$placeholders})",
-            array_merge([$examId], $subjectKeys)
+             WHERE exam_id = ? AND subject IN ({$placeholders})
+             ORDER BY (subject = ?) ASC, id ASC",
+            // Session 36: a student may have an old row under the plain subject ("Bangla") AND the real
+            // paper row ("Bangla - Bangla-2"). The last row wins below, so the paper row (where saves go)
+            // must come last — otherwise the reload showed the old row: 0 and no Absent tick.
+            array_merge([$examId], $subjectKeys, [$subjectKey])
         );
         foreach ($marksData as $m) {
             $existingMarks[$m['student_id']] = $m;
@@ -530,7 +534,11 @@ $router->get('/api/teacher/results/load-students', function () {
                 $absentIn = $decoded;
             }
         }
-        $isAbsent = $existing ? (count($absentIn) > 0 && count($absentIn) >= count($partConfigs)) : false;
+        // Session 36: saved names may differ in case/spacing from the configured parts — align them so
+        // the grid's exact-name match shows the absent tick (the transcript already matched loosely).
+        $partsData = resultAlignPartNames($partsData, $partConfigs);
+        $absentIn = resultAlignPartNames($absentIn, $partConfigs);
+        $isAbsent = $existing ?(count($absentIn) > 0 && count($absentIn) >= count($partConfigs)) : false;
 
         $result[] = [
             'id' => $s['id'],
@@ -553,6 +561,9 @@ $router->get('/api/teacher/results/load-students', function () {
             'gpa' => $existing ? $existing['gpa'] : 0,
             'is_absent' => (bool)$isAbsent,
             'admin_absent' => isset($adminAbsentIds[(int)$s['id']]),
+            // Session 36: may THIS user change this row? (upload silently skips rows they can't —
+            // e.g. an Exam Controller on an approved row) so the page can show it locked.
+            'can_edit' => !isset($adminAbsentIds[(int)$s['id']]) && (!$existing || resultCanEditMarks($user, (string)$existing['status'])),
             'parts_data' => $partsData,
             'absent_in' => $absentIn,
         ];
@@ -707,8 +718,9 @@ $router->post('/api/teacher/results/upload', function () {
             continue; // admin marked this student absent for this subject — no marks allowed
         }
 
-        $partsData = $m['parts_data'] ?? [];
-        $absentIn = $m['absent_in'] ?? [];
+        // Session 36: store part names exactly as configured, so absence matches on every later load.
+        $partsData = resultAlignPartNames(is_array($m['parts_data'] ?? null) ? $m['parts_data'] : [], $partConfigs);
+        $absentIn = resultAlignPartNames(is_array($m['absent_in'] ?? null) ? $m['absent_in'] : [], $partConfigs);
         // Session 144: part names are "CQ" / "MCQ" / "Practical" — match case-insensitively. The old
         // lowercase-only lookup stored 0 in the cq/mcq/practical columns (Approve Result showed 0s).
         $lowerParts = [];

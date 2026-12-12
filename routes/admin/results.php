@@ -166,8 +166,11 @@ $router->get('/api/admin/results/upload-data', function () {
         $marksData = Database::fetchAll(
             "SELECT student_id, cq, mcq, practical, total, grade, gpa, parts_data, absent_in, status, id as result_id
              FROM exam_results
-             WHERE exam_id = ? AND subject IN ({$placeholders})",
-            array_merge([$examId], $subjectKeys)
+             WHERE exam_id = ? AND subject IN ({$placeholders})
+             ORDER BY (subject = ?) ASC, id ASC",
+            // Session 36: the paper row ("Bangla - Bangla-2", where saves go) must win over an old row
+            // under the plain subject ("Bangla") — the last row wins below.
+            array_merge([$examId], $subjectKeys, [$subjectKey])
         );
         foreach ($marksData as $m) {
             $existingMarks[$m['student_id']] = $m;
@@ -202,6 +205,9 @@ $router->get('/api/admin/results/upload-data', function () {
                     $absentIn = $decoded;
                 }
             }
+            // Session 36: align saved part names (case/spacing) with the configured parts, as the transcript does
+            $partsData = resultAlignPartNames($partsData, $partConfigs);
+            $absentIn = resultAlignPartNames($absentIn, $partConfigs);
             // Legacy rows without parts_data: map the fixed columns onto the configured parts
             if (empty($partsData)) {
                 foreach ($partConfigs as $p) {
@@ -316,15 +322,11 @@ $router->post('/api/admin/results/upload', function () {
         if (!$student) continue;
 
         $partsData = $mark['parts_data'] ?? [];
-        $lowerParts = [];
-        foreach ($partsData as $k => $v) $lowerParts[strtolower($k)] = $v;
-        $mcq = (float) ($lowerParts['mcq'] ?? $mark['mcq'] ?? 0);
-        $cq = (float) ($lowerParts['cq'] ?? $mark['cq'] ?? 0);
-        $practical = (float) ($lowerParts['practical'] ?? $mark['practical'] ?? 0);
-        $total = 0;
-        foreach ($lowerParts as $v) $total += (float)$v;
-        if (empty($lowerParts)) $total = $mcq + $cq + $practical;
-        $grade = calculateGradeFromTotal($total);
+        $absentIn = is_array($mark['absent_in'] ?? null) ? $mark['absent_in'] : [];
+        // Absent-aware recompute (same rule as teacher/EC upload + PUT below): a part ticked Absent
+        // keeps 0 in the mark columns but the row's grade comes from the part-wise rule, so the
+        // absence survives a reload (the grid re-derives the tick from absent_in).
+        [$cq, $mcq, $practical, $total, $grade, $gpa, $partsJson, $absentJson] = resultComputeRow($subjectKey, $partsData, $absentIn);
 
         // Upsert
         $existing = Database::fetch(
@@ -335,18 +337,13 @@ $router->post('/api/admin/results/upload', function () {
         if ($existing) {
             Database::query(
                 "UPDATE exam_results SET mcq = ?, cq = ?, practical = ?, total = ?, grade = ?, gpa = ?, parts_data = ?, absent_in = ? WHERE id = ?",
-                [$mcq, $cq, $practical, $total, $grade['grade'], $grade['points'],
-                 !empty($partsData) ? json_encode($partsData) : null,
-                 !empty($mark['absent_in']) ? json_encode($mark['absent_in']) : null,
-                 $existing['id']]
+                [$mcq, $cq, $practical, $total, $grade, $gpa, $partsJson, $absentJson, $existing['id']]
             );
         } else {
             Database::query(
                 "INSERT INTO exam_results (student_id, exam_id, subject, mcq, cq, practical, total, grade, gpa, parts_data, absent_in, status, uploaded_by)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [$student['id'], $examId, $subjectKey, $mcq, $cq, $practical, $total, $grade['grade'], $grade['points'],
-                 !empty($partsData) ? json_encode($partsData) : null,
-                 !empty($mark['absent_in']) ? json_encode($mark['absent_in']) : null,
+                [$student['id'], $examId, $subjectKey, $mcq, $cq, $practical, $total, $grade, $gpa, $partsJson, $absentJson,
                  'draft', $user['id']]
             );
         }

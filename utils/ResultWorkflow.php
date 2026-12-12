@@ -79,6 +79,12 @@ if (!function_exists('resultStages')) {
             if ($rows) { $partConfigs = $rows; break; }
         }
 
+        // Session 36: store part names exactly as configured (absence then matches on every later load).
+        if (function_exists('resultAlignPartNames')) {
+            $partsData = resultAlignPartNames($partsData, $partConfigs);
+            $absentIn = resultAlignPartNames($absentIn, $partConfigs);
+        }
+
         $lower = [];
         foreach ($partsData as $k => $v) $lower[strtolower((string)$k)] = $v;
         $cq = (float)($lower['cq'] ?? 0);
@@ -143,5 +149,31 @@ if (!function_exists('resultStages')) {
             default:
                 return null;
         }
+    }
+}
+
+if (!function_exists('resultAlignPartNames')) {
+    /**
+     * Session 36: line saved part names up with the subject's configured part names, ignoring case and
+     * spaces ("cq", " CQ" → "CQ") — the same loose match the transcript uses. Without it a saved absence
+     * whose name differs only in case/spacing showed "A" on the transcript but an empty tick (and 0) in
+     * the mark-entry grids, and was then overwritten on the next save.
+     * $value: a parts map {"CQ": 40} (keys aligned) or an absent list ["CQ"] (values aligned).
+     */
+    function resultAlignPartNames($value, array $partConfigs)
+    {
+        if (!is_array($value) || !$value || !$partConfigs) return is_array($value) ? $value : [];
+        $canon = [];
+        foreach ($partConfigs as $p) {
+            $name = (string)(is_array($p) ? ($p['part_name'] ?? '') : $p);
+            $canon[strtolower(preg_replace('/\s+/', '', $name))] = $name;
+        }
+        $fix = fn($n) => $canon[strtolower(preg_replace('/\s+/', '', (string)$n))] ?? (string)$n;
+        if (array_is_list($value)) {
+            return array_values(array_unique(array_map($fix, $value)));
+        }
+        $out = [];
+        foreach ($value as $k => $v) $out[$fix($k)] = $v;
+        return $out;
     }
 }

@@ -192,7 +192,23 @@ $router->post('/api/admin/exam-absents', function () {
     $subject = trim((string)($data['subject'] ?? ''));
     if ($subject === '') Response::validationError(['Select a subject']);
     $ids = array_values(array_unique(array_filter(array_map('intval', (array)($data['student_ids'] ?? [])), fn($i) => $i > 0)));
-    if (!$ids) Response::validationError(['Select at least one student']);
+    // 2026-12-12: also accept Student IDs typed by the admin (student_codes: ["271001","271002"] or "271001, 271002"),
+    // matched against students of this exam's class. Unknown IDs are reported back, not fatal.
+    $codesIn = $data['student_codes'] ?? [];
+    if (is_string($codesIn)) $codesIn = preg_split('/[\s,;]+/', $codesIn);
+    $codes = array_values(array_unique(array_filter(array_map(fn($c) => trim((string)$c), (array)$codesIn), fn($c) => $c !== '')));
+    $notFound = [];
+    if ($codes) {
+        $in = implode(',', array_fill(0, count($codes), '?'));
+        $found = Database::fetchAll("SELECT id, student_id FROM students WHERE class = ? AND student_id IN ($in)", array_merge([(string)($data['class'] ?? '')], $codes));
+        $map = [];
+        foreach ($found as $f) $map[(string)$f['student_id']] = (int)$f['id'];
+        foreach ($codes as $c) {
+            if (isset($map[$c])) $ids[] = $map[$c]; else $notFound[] = $c;
+        }
+        $ids = array_values(array_unique($ids));
+    }
+    if (!$ids) Response::validationError([$notFound ? 'No student found in this class for: ' . implode(', ', $notFound) : 'Select at least one student']);
     $exam = examAbsentResolveExam($data, true);
     if (!$exam) Response::validationError(['Year, class and exam name are required']);
     examAbsentEnsureSchema();
@@ -217,7 +233,8 @@ $router->post('/api/admin/exam-absents', function () {
         }
     }
     $label = count($targets) > 1 ? 'all subjects' : $targets[0];
-    Response::success(['added' => $n, 'subject' => $subject === '*' ? '*' : $targets[0]], "$n absence record(s) added ($label)");
+    $miss = $notFound ? ' — not found in this class: ' . implode(', ', $notFound) : '';
+    Response::success(['added' => $n, 'students' => count($ids), 'not_found' => $notFound, 'subject' => $subject === '*' ? '*' : $targets[0]], "$n absence record(s) added for " . count($ids) . " student(s) ($label)$miss");
 });
 
 // DELETE /api/admin/exam-absents  { year, class, exam_name, subject, student_ids:[] }

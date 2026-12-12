@@ -164,6 +164,7 @@ require __DIR__ . '/routes/admin/forms.php';
 require __DIR__ . '/routes/admin/pages.php';
 require __DIR__ . '/routes/admin/media.php';
 require __DIR__ . '/routes/admin/users.php';
+require __DIR__ . '/routes/admin/password-reset.php'; // bulk password reset by type/group + source field (2026-12-11)
 require __DIR__ . '/routes/admin/fees.php';
 require __DIR__ . '/routes/admin/transactions.php';
 require __DIR__ . '/routes/admin/leave.php';

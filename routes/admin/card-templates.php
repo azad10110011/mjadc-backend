@@ -60,6 +60,11 @@ function cardVerifyToken(string $audience, int $id): string
 if (!function_exists('cardAudiences')) {
 function cardAudiences(): array { return ['students', 'teachers', 'staff']; }}
 
+// Session 36: designable layouts = the ID cards + the exam Admit Card ('admit'). Kept separate from
+// cardAudiences(), which the expiry routes also use (they read the students/teachers/staff tables).
+if (!function_exists('cardTplAudiences')) {
+function cardTplAudiences(): array { return array_merge(cardAudiences(), ['admit']); }}
+
 // ---- ID card expiry (added 2026-11-20): a default "valid till" date for everyone of an audience,
 // plus per-person overrides. person_id = 0 holds the audience default.
 if (!function_exists('cardExpiryEnsure')) {
@@ -121,6 +126,16 @@ function cardFieldKeys(string $audience): array
         'mother_name' => "Mother's name", 'date_of_birth' => 'Date of birth', 'address' => 'Address',
         'parent_mobile' => 'Parent mobile',
     ];
+    // Session 36: Admit Card — student + exam fields (the exam values come from the page's Year/Exam choice).
+    if ($audience === 'admit') return [
+        'name' => 'Student name', 'name_bn' => 'Student name (Bangla)', 'student_id' => 'Roll number (Student ID)',
+        'class_roll' => 'Class roll', 'father_name' => "Father's name", 'mother_name' => "Mother's name",
+        'date_of_birth' => 'Date of birth', 'registration_no' => 'Registration no', 'class' => 'Class',
+        'section' => 'Section', 'student_group' => 'Group', 'full_class' => 'Class (with group/section)',
+        'student_type' => 'Student type', 'academic_session' => 'Session',
+        'exam_label' => 'Exam title (e.g. Pre-Test Examination - 2026)', 'exam_name' => 'Exam name', 'year' => 'Exam year',
+        'college_name' => 'College name', 'college_address' => 'College address',
+    ];
     if ($audience === 'teachers') return $common + [
         'name_bangla' => 'Name (Bangla)', 'designation' => 'Designation', 'subject' => 'Subject',
         'teacher_group' => 'Group', 'joining_date' => 'Joining date', 'email' => 'Email',
@@ -128,10 +143,47 @@ function cardFieldKeys(string $audience): array
     return $common + ['name_bangla' => 'Name (Bangla)', 'designation' => 'Designation', 'joining_date' => 'Joining date', 'email' => 'Email'];
 }}
 
+// Session 36: default Admit Card (190 x 134 mm — two per A4 portrait page), laid out like the old fixed
+// card: header with logo + college, "ADMIT CARD" pill, exam title, photo, two columns of details, QR,
+// the student's own exam routine, and two signature lines. Reproduced by "Reset".
+if (!function_exists('cardDefaultAdmitTemplate')) {
+function cardDefaultAdmitTemplate(): array
+{
+    $navy = '#1e3a5f';
+    $els = [
+        ['id' => 'frame', 'type' => 'box', 'x' => 0, 'y' => 0, 'w' => 190, 'h' => 134, 'z' => 0, 'border' => $navy, 'radius' => 2],
+        ['id' => 'logo', 'type' => 'image', 'src' => 'logo', 'x' => 22, 'y' => 4, 'w' => 15, 'h' => 15, 'z' => 2],
+        ['id' => 'cname', 'type' => 'field', 'field' => 'college_name', 'x' => 38, 'y' => 4.5, 'w' => 128, 'h' => 8, 'z' => 2, 'fontSize' => 17, 'bold' => true, 'color' => $navy, 'align' => 'center'],
+        ['id' => 'caddr', 'type' => 'field', 'field' => 'college_address', 'x' => 38, 'y' => 12.5, 'w' => 128, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#4b5563', 'align' => 'center'],
+        ['id' => 'title', 'type' => 'text', 'text' => 'ADMIT CARD', 'x' => 75, 'y' => 19.5, 'w' => 40, 'h' => 6.5, 'z' => 2, 'fontSize' => 11, 'bold' => true, 'color' => '#ffffff', 'bg' => $navy, 'align' => 'center', 'radius' => 3],
+        ['id' => 'exam', 'type' => 'field', 'field' => 'exam_label', 'x' => 20, 'y' => 27, 'w' => 150, 'h' => 5.5, 'z' => 2, 'fontSize' => 10.5, 'bold' => true, 'color' => '#111827', 'align' => 'center'],
+        ['id' => 'photo', 'type' => 'photo', 'x' => 7, 'y' => 35, 'w' => 24, 'h' => 29, 'z' => 2, 'border' => $navy],
+    ];
+    $left = [['student_id', 'Roll Number:'], ['father_name', "Father's Name:"], ['class', 'Class:'], ['student_type', 'Student Type:']];
+    $right = [['name', 'Student Name:'], ['mother_name', "Mother's Name:"], ['student_group', 'Group:'], ['academic_session', 'Session:']];
+    foreach ([[$left, 35, 62], [$right, 98, 64]] as [$rows, $x, $w]) {
+        $y = 36;
+        foreach ($rows as [$key, $label]) {
+            $els[] = ['id' => 'f_' . $key, 'type' => 'field', 'field' => $key, 'label' => $label, 'x' => $x, 'y' => $y, 'w' => $w, 'h' => 6, 'z' => 2, 'fontSize' => 9.5, 'color' => '#1f2937', 'align' => 'left'];
+            $y += 7;
+        }
+    }
+    $els[] = ['id' => 'qr', 'type' => 'qr', 'x' => 166, 'y' => 35, 'w' => 19, 'h' => 19, 'z' => 2];
+    $els[] = ['id' => 'qrcap', 'type' => 'text', 'text' => 'Fee Verify QR', 'x' => 162, 'y' => 54.5, 'w' => 27, 'h' => 4, 'z' => 2, 'fontSize' => 6.5, 'bold' => true, 'color' => '#374151', 'align' => 'center'];
+    $els[] = ['id' => 'routine', 'type' => 'routine', 'x' => 7, 'y' => 66, 'w' => 176, 'h' => 48, 'z' => 2, 'fontSize' => 8, 'color' => '#1f2937', 'bg' => $navy, 'border' => '#9ca3af'];
+    $els[] = ['id' => 'rcap', 'type' => 'text', 'text' => 'Exam Routine (own subjects only)', 'x' => 45, 'y' => 114.5, 'w' => 100, 'h' => 4, 'z' => 2, 'fontSize' => 8, 'italic' => true, 'color' => '#4b5563', 'align' => 'center'];
+    $els[] = ['id' => 'sl1', 'type' => 'line', 'x' => 12, 'y' => 126, 'w' => 55, 'h' => 0.3, 'z' => 2, 'color' => '#374151'];
+    $els[] = ['id' => 'st1', 'type' => 'text', 'text' => 'Controller of Examinations', 'x' => 12, 'y' => 127, 'w' => 55, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#1f2937', 'align' => 'center'];
+    $els[] = ['id' => 'sl2', 'type' => 'line', 'x' => 123, 'y' => 126, 'w' => 55, 'h' => 0.3, 'z' => 2, 'color' => '#374151'];
+    $els[] = ['id' => 'st2', 'type' => 'text', 'text' => 'Principal', 'x' => 123, 'y' => 127, 'w' => 55, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#1f2937', 'align' => 'center'];
+    return ['width_mm' => 190, 'height_mm' => 134, 'background' => '#ffffff', 'elements' => $els];
+}}
+
 // Default layout per audience (card 54mm x 86mm, portrait). Reproduced by "Reset to default".
 if (!function_exists('cardDefaultTemplate')) {
 function cardDefaultTemplate(string $audience): array
 {
+    if ($audience === 'admit') return cardDefaultAdmitTemplate();
     $typeLabel = ['students' => 'STUDENT', 'teachers' => 'TEACHER', 'staff' => 'STAFF'][$audience] ?? 'ID';
     $els = [
         ['id' => 'bg_head', 'type' => 'box', 'x' => 0, 'y' => 0, 'w' => 54, 'h' => 17, 'z' => 1, 'bg' => '#1e3a5f'],
@@ -163,7 +215,7 @@ function cardDefaultTemplate(string $audience): array
 if (!function_exists('cardSanitizeLayout')) {
 function cardSanitizeLayout(array $in, string $audience): array
 {
-    $allowedTypes = ['field', 'text', 'photo', 'qr', 'image', 'box', 'line'];
+    $allowedTypes = ['field', 'text', 'photo', 'qr', 'image', 'box', 'line', 'routine']; // routine: admit card exam routine table (Session 36)
     $keys = cardFieldKeys($audience);
     $num = function ($v, $min, $max, $def) { $v = is_numeric($v) ? (float)$v : $def; return max($min, min($max, round($v, 2))); };
     $color = function ($v, $def) { $v = is_string($v) ? trim($v) : ''; return preg_match('/^#[0-9a-fA-F]{3,8}$/', $v) ? $v : $def; };
@@ -244,6 +296,8 @@ if (!function_exists('cardSamplePerson')) {
 function cardSamplePerson(string $audience, int $personId = 0): array
 {
     $sql = match ($audience) {
+        // Session 36: the admit card designer previews with a real student
+        'admit' => "SELECT id, student_id, class_roll, name, name_bn, father_name, mother_name, date_of_birth, registration_no, class, section, student_group, student_type, academic_session, photo_path FROM students",
         'students' => "SELECT id, student_id, name, father_name, mother_name, class, section, student_group, photo_path, academic_session, gender, mobile, parent_mobile, address, date_of_birth, blood_group FROM students",
         'teachers' => "SELECT id, name, name_bangla, designation, subject, `group` AS teacher_group, joining_date, photo_path, mobile, email, gender, blood_group FROM teachers",
         'staff' => "SELECT id, name, name_bangla, designation, joining_date, photo_path, mobile, email, gender, blood_group FROM staff",
@@ -252,6 +306,11 @@ function cardSamplePerson(string $audience, int $personId = 0): array
     $p = $personId > 0 ? Database::fetch($sql, [$personId]) : Database::fetch($sql);
     $p = $p ?: [];
     if (!$p) $p = ['id' => 0, 'name' => 'Sample Name', 'designation' => 'Sample', 'student_id' => '000000', 'class' => 'XII', 'blood_group' => 'O+'];
+    if ($audience === 'admit') {
+        // Session 36: the real exam comes from the Admit Card page; the designer shows a sample one.
+        $y = (int)date('Y');
+        return $p + ['exam_name' => 'Pre-Test', 'year' => $y, 'exam_label' => "Pre-Test Examination - $y"];
+    }
     $p['verify_token'] = cardVerifyToken($audience, (int)($p['id'] ?? 0));
     if (function_exists('verifyCodeFor')) $p['verify_code'] = verifyCodeFor('id', ['a' => $audience, 'id' => (int)($p['id'] ?? 0)]);
     $p['expire_date'] = cardExpiryFor($audience, (int)($p['id'] ?? 0));
@@ -261,9 +320,11 @@ function cardSamplePerson(string $audience, int $personId = 0): array
 // ---- Admin routes (admin only) ----
 
 $router->get('/api/admin/card-templates', function () {
-    Auth::requireRole('admin');
     $audience = $_GET['audience'] ?? 'students';
-    if (!in_array($audience, $aud = cardAudiences(), true)) Response::validationError(['Invalid audience']);
+    // Session 36: the Admit Card design is also READ by the Exam Controller (who prints admit cards).
+    if ($audience === 'admit') Auth::requireAnyRole(['admin', 'exam_controller']);
+    else Auth::requireRole('admin');
+    if (!in_array($audience, cardTplAudiences(), true)) Response::validationError(['Invalid audience']);
     $keys = cardFieldKeys($audience);
     $fields = [];
     foreach ($keys as $k => $label) $fields[] = ['key' => $k, 'label' => $label];
@@ -298,7 +359,7 @@ $router->put('/api/admin/card-templates', function () {
     $user = Auth::requireRole('admin');
     $data = json_decode(file_get_contents('php://input'), true) ?: [];
     $audience = $data['audience'] ?? '';
-    if (!in_array($audience, cardAudiences(), true)) Response::validationError(['Invalid audience']);
+    if (!in_array($audience, cardTplAudiences(), true)) Response::validationError(['Invalid audience']);
     $clean = cardSanitizeLayout($data, $audience);
     cardTplEnsureSchema();
     // ids = [] -> save as the audience-wide default (everyone). ids = [7,9] -> save as a personal
@@ -327,7 +388,7 @@ $router->post('/api/admin/card-templates/reset', function () {
     Auth::requireRole('admin');
     $data = json_decode(file_get_contents('php://input'), true) ?: [];
     $audience = $data['audience'] ?? '';
-    if (!in_array($audience, cardAudiences(), true)) Response::validationError(['Invalid audience']);
+    if (!in_array($audience, cardTplAudiences(), true)) Response::validationError(['Invalid audience']);
     cardTplEnsureSchema();
     // ids given -> remove only those people's personal designs (they go back to the default);
     // no ids -> wipe the audience-wide default AND every personal design.

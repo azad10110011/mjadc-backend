@@ -7,6 +7,7 @@ class Response
         while (ob_get_level()) ob_end_clean();
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0'); // Session 36: API answers are never cached
         echo json_encode([
             'status' => $status,
             'message' => $message,
@@ -34,6 +35,7 @@ class Response
         }
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0'); // Session 36: API answers are never cached
         echo json_encode($payload, JSON_UNESCAPED_UNICODE);
         exit;
     }

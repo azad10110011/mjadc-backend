@@ -572,12 +572,16 @@ function transcriptPartsCombine(array $list, int $divide = 1): array
 {
     $out = ['cq' => null, 'mcq' => null, 'practical' => null];
     foreach ($out as $key => $_) {
-        $sum = null;
+        $sum = null; $absent = 0; $present = 0;
         foreach ($list as $p) {
             if ($p[$key] === null) continue;
-            if ($p[$key] === 'A') { $sum = $sum ?? 0; continue; }
+            if ($p[$key] === 'A') { $absent++; $sum = $sum ?? 0; continue; }
+            $present++;
             $sum = ($sum ?? 0) + $p[$key];
         }
+        // 2026-12-12: absent in this part on every paper -> show "A", not 0 (optional subject showed 0).
+        // Absent on only some papers: the present marks still count, as before.
+        if ($absent > 0 && $present === 0) { $out[$key] = 'A'; continue; }
         $out[$key] = $sum === null ? null : ($divide > 1 ? $sum / $divide : $sum);
     }
     return $out;

@@ -23,8 +23,8 @@ $router->post('/api/admin/transcript', function () {
         Response::notFound('Exam not found');
     }
 
-    // Build the whole class once: merit position is counted across the full exam (all groups),
-    // then keep only the requested student / group (Session 75).
+    // Build the whole class once: merit position is counted across the full exam (all groups) or, when the
+    // admin chose so (Session 39), within each group — then keep only the requested student / group (Session 75).
     $all = transcriptBuild($exam);
     $merit = transcriptMeritPositions($all);
     $transcripts = [];
@@ -34,7 +34,8 @@ $router->post('/api/admin/transcript', function () {
         $m = $merit[(string)$t['student_id']] ?? null;
         $t['position'] = $m['position'] ?? null;
         $t['total_marks'] = $m['total_marks'] ?? transcriptTotalMarks($t);
-        $t['position_out_of'] = count($merit);
+        $t['position_out_of'] = $m['out_of'] ?? count($merit);
+        $t['position_scope'] = transcriptPositionScope();
         $transcripts[] = $t;
     }
 
@@ -513,8 +514,30 @@ if (!function_exists('transcriptMeritPositions')) {
  * Students with no subjects are ignored.
  * Returns student_id => ['position' => int|null, 'merit_index' => int, 'total_marks' => float]
  */
-function transcriptMeritPositions(array $transcripts): array
+function transcriptMeritPositions(array $transcripts, ?string $scope = null): array
 {
+    // Session 39: admin decides (site setting "position_scope") whether a position is counted across the
+    // whole exam ('all', default) or only among the student's own group ('group').
+    $scope = $scope ?? transcriptPositionScope();
+    if ($scope === 'group') {
+        $byGroup = [];
+        foreach ($transcripts as $t) {
+            $g = mb_strtolower(trim((string)($t['group'] ?? '')));
+            $byGroup[$g][] = $t;
+        }
+        ksort($byGroup, SORT_STRING);
+        $out = [];
+        $offset = 0;
+        foreach ($byGroup as $list) {
+            $part = transcriptMeritPositions($list, 'all');
+            foreach ($part as $id => $m) {
+                $m['merit_index'] += $offset; // keeps one overall order: group by group, merit inside each
+                $out[$id] = $m;
+            }
+            $offset += count($part);
+        }
+        return $out;
+    }
     $list = [];
     foreach ($transcripts as $t) {
         if (empty($t['subjects'])) continue;
@@ -547,9 +570,20 @@ function transcriptMeritPositions(array $transcripts): array
             if ($key !== $prev) { $pos = $i + 1; $prev = $key; }
             $position = $pos;
         }
-        $out[$x['id']] = ['position' => $position, 'merit_index' => $i, 'total_marks' => $x['total']];
+        $out[$x['id']] = ['position' => $position, 'merit_index' => $i, 'total_marks' => $x['total'], 'out_of' => count($list)];
     }
     return $out;
+}}
+
+if (!function_exists('transcriptPositionScope')) {
+/** 'all' = position across the whole exam (all groups); 'group' = within the student's own group. */
+function transcriptPositionScope(): string
+{
+    static $v = null;
+    if ($v !== null) return $v;
+    $r = Database::fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'position_scope'");
+    $raw = trim((string)($r['setting_value'] ?? ''), " \t\n\r\0\x0B\"");
+    return $v = ($raw === 'group' ? 'group' : 'all');
 }}
 
 if (!function_exists('transcriptAbsentState')) {

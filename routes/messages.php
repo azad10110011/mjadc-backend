@@ -17,6 +17,8 @@ if (!function_exists('msgEnsureSchema')) {
     define('MSG_MAX_TEXT', 2000);
     define('MSG_LIMIT_MB', ['image' => 8, 'video' => 25, 'audio' => 10]);
     define('MSG_RATE_PER_HOUR', 60);
+    // who may message each other in "Staff Messages" (any of these roles, active login)
+    define('MSG_STAFF_ROLES', ['teacher', 'staff', 'principal', 'administration', 'exam_controller']);
 
     function msgEnsureSchema(): void
     {
@@ -70,6 +72,15 @@ if (!function_exists('msgEnsureSchema')) {
         // Session 32: messages sent to many students at once share a broadcast_id (= first message id)
         if (!Database::fetch("SHOW COLUMNS FROM msg_messages LIKE 'broadcast_id'")) {
             Database::query("ALTER TABLE msg_messages ADD COLUMN broadcast_id INT NULL DEFAULT NULL, ADD KEY idx_msg_broadcast (broadcast_id)");
+        }
+        // Session 38: teacher/staff ↔ teacher/staff conversations (thread_type 'staff'). The pair is stored
+        // smaller user id in student_user_id, larger in teacher_user_id; 'st' = student ↔ teacher.
+        if (!Database::fetch("SHOW COLUMNS FROM msg_threads LIKE 'thread_type'")) {
+            Database::query(
+                "ALTER TABLE msg_threads ADD COLUMN thread_type VARCHAR(10) NOT NULL DEFAULT 'st' AFTER id,
+                 DROP INDEX uq_msg_pair, ADD UNIQUE KEY uq_msg_pair (thread_type, student_user_id, teacher_user_id),
+                 ADD KEY idx_msg_student (student_user_id)"
+            );
         }
     }
 
@@ -325,11 +336,66 @@ if (!function_exists('msgEnsureSchema')) {
     /** Thread id for (student, teacher), created when missing. */
     function msgEnsureThread(int $studentUid, int $teacherUid, array $matched): int
     {
-        $t = Database::fetch("SELECT id FROM msg_threads WHERE student_user_id = ? AND teacher_user_id = ?", [$studentUid, $teacherUid]);
+        $t = Database::fetch("SELECT id FROM msg_threads WHERE thread_type = 'st' AND student_user_id = ? AND teacher_user_id = ?", [$studentUid, $teacherUid]);
         if ($t) return (int)$t['id'];
         return (int)Database::insert('msg_threads', [
             'student_user_id' => $studentUid, 'teacher_user_id' => $teacherUid, 'subject' => mb_substr(implode(', ', $matched), 0, 150),
         ]);
+    }
+
+    // ---------------------------------------------------------------- staff ↔ staff (Session 38)
+
+    function msgIsStaff(array $user): bool
+    {
+        return (bool)array_intersect(MSG_STAFF_ROLES, (array)($user['roles'] ?? []));
+    }
+
+    /** Active teachers / staff (any MSG_STAFF_ROLES role), keyed by user id. $only = limit to these ids. */
+    function msgColleagues(int $exceptUid, ?array $only = null): array
+    {
+        $roles = MSG_STAFF_ROLES;
+        $p = $roles;
+        $sql = "SELECT u.id, u.name, GROUP_CONCAT(DISTINCT ur.role) AS roles,
+                       (SELECT t.designation FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_desig,
+                       (SELECT t.subject FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_subject,
+                       (SELECT t.photo_path FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_photo,
+                       (SELECT t.name FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_name,
+                       (SELECT sf.designation FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_desig,
+                       (SELECT sf.photo_path FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_photo,
+                       (SELECT sf.name FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_name
+                FROM users u JOIN user_roles ur ON ur.user_id = u.id AND ur.role IN (" . implode(',', array_fill(0, count($roles), '?')) . ")
+                WHERE u.status = 'active' AND u.id <> ?";
+        $p[] = $exceptUid;
+        if ($only !== null) {
+            if (!$only) return [];
+            $sql .= " AND u.id IN (" . implode(',', array_fill(0, count($only), '?')) . ")";
+            $p = array_merge($p, $only);
+        }
+        $sql .= " GROUP BY u.id, u.name";
+        $out = [];
+        foreach (Database::fetchAll($sql, $p) as $r) {
+            $rl = array_values(array_filter(explode(',', (string)$r['roles'])));
+            $out[(int)$r['id']] = [
+                'user_id' => (int)$r['id'],
+                'name' => (string)($r['t_name'] ?: ($r['s_name'] ?: $r['name'])),
+                'kind' => in_array('teacher', $rl, true) ? 'teacher' : 'staff',
+                'roles' => $rl,
+                'designation' => $r['t_desig'] ?: $r['s_desig'],
+                'subject' => $r['t_subject'],
+                'photo_path' => $r['t_photo'] ?: $r['s_photo'],
+            ];
+        }
+        uasort($out, fn($a, $b) => [$a['kind'] === 'teacher' ? 0 : 1, mb_strtolower($a['name'])] <=> [$b['kind'] === 'teacher' ? 0 : 1, mb_strtolower($b['name'])]);
+        return $out;
+    }
+
+    /** Staff thread id for two users (created when missing). */
+    function msgEnsureStaffThread(int $a, int $b): int
+    {
+        [$lo, $hi] = $a < $b ? [$a, $b] : [$b, $a];
+        $t = Database::fetch("SELECT id FROM msg_threads WHERE thread_type = 'staff' AND student_user_id = ? AND teacher_user_id = ?", [$lo, $hi]);
+        if ($t) return (int)$t['id'];
+        return (int)Database::insert('msg_threads', ['thread_type' => 'staff', 'student_user_id' => $lo, 'teacher_user_id' => $hi, 'subject' => null]);
     }
 
     /** Messages sent in the last hour (a message to many students counts once). */
@@ -499,9 +565,12 @@ if (!function_exists('msgEnsureSchema')) {
         $t = Database::fetch("SELECT * FROM msg_threads WHERE id = ?", [$id]);
         if (!$t) Response::notFound('Conversation not found');
         $uid = (int)$user['id'];
-        if ((int)$t['student_user_id'] === $uid) $t['my_side'] = 'student';
-        elseif ((int)$t['teacher_user_id'] === $uid) $t['my_side'] = 'teacher';
+        // 'slot' = which column pair is mine; for staff threads both people act as 'teacher' (limits, freeze)
+        if ((int)$t['student_user_id'] === $uid) $t['slot'] = 'student';
+        elseif ((int)$t['teacher_user_id'] === $uid) $t['slot'] = 'teacher';
         else Response::forbidden('This is not your conversation.');
+        $t['is_staff'] = ($t['thread_type'] ?? 'st') === 'staff';
+        $t['my_side'] = $t['is_staff'] ? 'teacher' : $t['slot'];
         return $t;
     }
 
@@ -535,19 +604,25 @@ if (!function_exists('msgEnsureSchema')) {
 
 // GET /api/messages/status — freeze state + total unread (for menus and banners)
 $router->get('/api/messages/status', function () {
-    $user = Auth::requireAnyRole(['student', 'teacher']);
+    $user = Auth::requireAnyRole(array_merge(['student'], MSG_STAFF_ROLES));
     msgEnsureSchema();
     $uid = (int)$user['id'];
-    $side = in_array('teacher', $user['roles'], true) && !in_array('student', $user['roles'], true) ? 'teacher' : 'student';
+    $side = msgIsStaff($user) && !in_array('student', $user['roles'], true) ? 'teacher' : 'student';
     $row = Database::fetch(
         "SELECT COALESCE(SUM(x.unread), 0) AS unread FROM (
             SELECT " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.student_user_id = ? OR t.teacher_user_id = ?
          ) x",
         [$uid, $uid, $uid, $uid]
     );
+    $staffRow = Database::fetch(
+        "SELECT COALESCE(SUM(x.unread), 0) AS unread FROM (
+            SELECT " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.thread_type = 'staff' AND (t.student_user_id = ? OR t.teacher_user_id = ?)
+         ) x",
+        [$uid, $uid, $uid, $uid]
+    );
     $reason = msgFrozenReason($user, $side);
     Response::success([
-        'unread' => (int)($row['unread'] ?? 0), 'frozen' => $reason !== null, 'reason' => $reason,
+        'unread' => (int)($row['unread'] ?? 0), 'staff_unread' => (int)($staffRow['unread'] ?? 0), 'frozen' => $reason !== null, 'reason' => $reason,
         'limits' => msgLimits()[$side], 'server_max_mb' => msgServerMaxMb(),
     ]);
 });
@@ -562,7 +637,7 @@ $router->get('/api/messages/my-teachers', function () {
     $fields = msgTeacherFields();
     $threads = [];
     foreach (Database::fetchAll(
-        "SELECT t.id, t.teacher_user_id, " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.student_user_id = ?",
+        "SELECT t.id, t.teacher_user_id, " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.thread_type = 'st' AND t.student_user_id = ?",
         [(int)$user['id'], (int)$user['id'], (int)$user['id']]
     ) as $r) $threads[(int)$r['teacher_user_id']] = $r;
 
@@ -587,9 +662,10 @@ $router->get('/api/messages/my-teachers', function () {
 
 // GET /api/messages/threads — my conversations (student or teacher)
 $router->get('/api/messages/threads', function () {
-    $user = Auth::requireAnyRole(['student', 'teacher']);
+    $user = Auth::requireAnyRole(array_merge(['student'], MSG_STAFF_ROLES));
     msgEnsureSchema();
     $uid = (int)$user['id'];
+    $type = ($_GET['type'] ?? '') === 'staff' ? 'staff' : 'st';
     $rows = Database::fetchAll(
         "SELECT t.*, su.name AS student_name, tu.name AS teacher_name,
                 s.student_id AS student_code, s.class AS student_class, s.class_roll AS student_roll, s.student_group,
@@ -598,13 +674,29 @@ $router->get('/api/messages/threads', function () {
          JOIN users su ON su.id = t.student_user_id
          JOIN users tu ON tu.id = t.teacher_user_id
          LEFT JOIN students s ON s.user_id = t.student_user_id
-         WHERE t.student_user_id = ? OR t.teacher_user_id = ?
+         WHERE t.thread_type = ? AND (t.student_user_id = ? OR t.teacher_user_id = ?)
          ORDER BY COALESCE(t.last_message_at, t.created_at) DESC
          LIMIT 300",
-        [$uid, $uid, $uid, $uid]
+        [$uid, $uid, $type, $uid, $uid]
     );
-    Response::success(array_map(function ($r) use ($uid) {
+    $people = [];
+    if ($type === 'staff' && $rows) {
+        $others = array_map(fn($r) => (int)$r['student_user_id'] === $uid ? (int)$r['teacher_user_id'] : (int)$r['student_user_id'], $rows);
+        $people = msgColleagues($uid, array_values(array_unique($others)));
+    }
+    Response::success(array_map(function ($r) use ($uid, $type, $people) {
         $mine = (int)$r['student_user_id'] === $uid ? 'student' : 'teacher';
+        if ($type === 'staff') {
+            $otherUid = $mine === 'student' ? (int)$r['teacher_user_id'] : (int)$r['student_user_id'];
+            $o = $people[$otherUid] ?? null;
+            return [
+                'id' => (int)$r['id'], 'my_side' => 'teacher', 'subject' => $o['designation'] ?? null, 'other_user_id' => $otherUid,
+                'other_name' => $o['name'] ?? ($mine === 'student' ? $r['teacher_name'] : $r['student_name']),
+                'student' => ['name' => '', 'student_id' => null, 'class' => null, 'roll' => null, 'group' => null],
+                'teacher' => ['name' => $o['name'] ?? ''],
+                'last_message_at' => $r['last_message_at'], 'last_preview' => $r['last_preview'], 'unread' => (int)$r['unread'],
+            ];
+        }
         return [
             'id' => (int)$r['id'], 'my_side' => $mine, 'subject' => $r['subject'],
             'other_name' => $mine === 'student' ? $r['teacher_name'] : $r['student_name'],
@@ -634,7 +726,7 @@ $router->post('/api/messages/threads', function () {
     if (!$st) Response::forbidden('Your student record was not found.');
     $matched = msgTeacherOfStudent($st, $teacherUid);
     if ($matched === null) Response::forbidden('You can message only the teachers of your subjects.');
-    $t = Database::fetch("SELECT id FROM msg_threads WHERE student_user_id = ? AND teacher_user_id = ?", [(int)$user['id'], $teacherUid]);
+    $t = Database::fetch("SELECT id FROM msg_threads WHERE thread_type = 'st' AND student_user_id = ? AND teacher_user_id = ?", [(int)$user['id'], $teacherUid]);
     if ($t) Response::success(['id' => (int)$t['id']]);
     $id = Database::insert('msg_threads', [
         'student_user_id' => (int)$user['id'], 'teacher_user_id' => $teacherUid, 'subject' => mb_substr(implode(', ', $matched), 0, 150),
@@ -655,7 +747,7 @@ $router->get('/api/messages/my-students', function () {
     $students = msgTeacherStudents($uid, $class, trim((string)($_GET['subject'] ?? '')));
     $threads = [];
     foreach (Database::fetchAll(
-        "SELECT t.id, t.student_user_id, " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.teacher_user_id = ?",
+        "SELECT t.id, t.student_user_id, " . msgUnreadSql() . " AS unread FROM msg_threads t WHERE t.thread_type = 'st' AND t.teacher_user_id = ?",
         [$uid, $uid, $uid]
     ) as $r) $threads[(int)$r['student_user_id']] = $r;
     foreach ($students as &$s) {
@@ -717,9 +809,84 @@ $router->post('/api/messages/broadcast', function () {
     Response::created(['sent' => $sent, 'skipped' => count($ids) - $sent], "Sent to $sent student" . ($sent === 1 ? '' : 's'));
 });
 
+// ---------------------------------------------------------------- staff ↔ staff (Session 38)
+
+// GET /api/messages/colleagues — every active teacher / staff member except me, with my conversation + unread
+$router->get('/api/messages/colleagues', function () {
+    $user = Auth::requireAnyRole(MSG_STAFF_ROLES);
+    msgEnsureSchema();
+    $uid = (int)$user['id'];
+    $threads = [];
+    foreach (Database::fetchAll(
+        "SELECT t.id, t.student_user_id, t.teacher_user_id, " . msgUnreadSql() . " AS unread
+         FROM msg_threads t WHERE t.thread_type = 'staff' AND (t.student_user_id = ? OR t.teacher_user_id = ?)",
+        [$uid, $uid, $uid, $uid]
+    ) as $r) {
+        $other = (int)$r['student_user_id'] === $uid ? (int)$r['teacher_user_id'] : (int)$r['student_user_id'];
+        $threads[$other] = $r;
+    }
+    $out = [];
+    foreach (msgColleagues($uid) as $c) {
+        $th = $threads[$c['user_id']] ?? null;
+        $c['thread_id'] = $th ? (int)$th['id'] : null;
+        $c['unread'] = $th ? (int)$th['unread'] : 0;
+        $out[] = $c;
+    }
+    $reason = msgFrozenReason($user, 'teacher');
+    Response::success(['people' => $out, 'frozen' => $reason !== null, 'reason' => $reason]);
+});
+
+// POST /api/messages/staff-threads {user_id} — open (or re-open) my conversation with a colleague
+$router->post('/api/messages/staff-threads', function () {
+    $user = Auth::requireAnyRole(MSG_STAFF_ROLES);
+    msgEnsureSchema();
+    $data = json_decode(file_get_contents('php://input'), true) ?: [];
+    $other = (int)($data['user_id'] ?? 0);
+    if (!$other || !msgColleagues((int)$user['id'], [$other])) Response::forbidden('You can message only active teachers and staff.');
+    Response::success(['id' => msgEnsureStaffThread((int)$user['id'], $other)]);
+});
+
+// POST /api/messages/staff-broadcast (multipart: user_ids = "1,2,3" or all = 1, kind, body?, file?, duration?)
+// The same message to one, several or all teachers/staff: one message in each private conversation.
+$router->post('/api/messages/staff-broadcast', function () {
+    $user = Auth::requireAnyRole(MSG_STAFF_ROLES);
+    msgEnsureSchema();
+    if (msgUploadTooBig()) {
+        Response::validationError(['file' => 'This file is too large for the server (limit ' . ini_get('post_max_size') . ').']);
+    }
+    $uid = (int)$user['id'];
+    $reason = msgFrozenReason($user, 'teacher');
+    if ($reason !== null) Response::forbidden($reason);
+    $all = !empty($_POST['all']) && $_POST['all'] !== '0';
+    $ids = array_values(array_unique(array_filter(array_map('intval', preg_split('/[^0-9]+/', (string)($_POST['user_ids'] ?? ''))))));
+    if (!$all && !$ids) Response::validationError(['user_ids' => 'Choose at least one teacher or staff member']);
+    if (count($ids) > 1000) Response::validationError(['user_ids' => 'Too many people at once (max 1000)']);
+    if (msgSentLastHour($uid) >= MSG_RATE_PER_HOUR) Response::error('You are sending too many messages. Please wait a while.', 429);
+    $targets = msgColleagues($uid, $all ? null : $ids);
+    if (!$targets) Response::forbidden('None of the chosen people are active teachers or staff.');
+
+    $msg = msgReadPosted($uid, 'teacher');
+    $preview = msgPreview($msg['kind'], $msg['body']);
+    $bid = null; $sent = 0;
+    foreach ($targets as $to => $c) {
+        $tid = msgEnsureStaffThread($uid, $to);
+        $col = $uid < $to ? 'student_last_read' : 'teacher_last_read';
+        $mid = (int)Database::insert('msg_messages', ['thread_id' => $tid, 'sender_user_id' => $uid, 'sender_role' => 'staff', 'broadcast_id' => $bid] + $msg);
+        if ($bid === null) { $bid = $mid; Database::query("UPDATE msg_messages SET broadcast_id = ? WHERE id = ?", [$bid, $mid]); }
+        Database::query(
+            "UPDATE msg_threads SET last_message_at = NOW(), last_preview = ?, $col = GREATEST($col, ?) WHERE id = ?",
+            [$preview, $mid, $tid]
+        );
+        msgPush($to, $uid, 'New message from ' . ($user['name'] ?? 'a colleague'), $preview);
+        $sent++;
+    }
+    $skipped = $all ? 0 : count($ids) - $sent;
+    Response::created(['sent' => $sent, 'skipped' => $skipped], "Sent to $sent " . ($sent === 1 ? 'person' : 'people'));
+});
+
 // GET /api/messages/file/{id} — a message's photo / video / voice (participants or admin)
 $router->get('/api/messages/file/{id}', function (array $params) {
-    $user = Auth::requireAnyRole(['student', 'teacher', 'admin']);
+    $user = Auth::requireAnyRole(array_merge(['student', 'admin'], MSG_STAFF_ROLES));
     msgEnsureSchema();
     $m = Database::fetch(
         "SELECT m.file_path, m.file_mime, m.deleted_at, t.student_user_id, t.teacher_user_id
@@ -737,7 +904,7 @@ $router->get('/api/messages/file/{id}', function (array $params) {
 
 // GET /api/messages/threads/{id}?after=<message id> — messages (marks them read)
 $router->get('/api/messages/threads/{id}', function (array $params) {
-    $user = Auth::requireAnyRole(['student', 'teacher']);
+    $user = Auth::requireAnyRole(array_merge(['student'], MSG_STAFF_ROLES));
     msgEnsureSchema();
     $t = msgThreadForParticipant($user, (int)$params['id']);
     $after = max(0, (int)($_GET['after'] ?? 0));
@@ -746,13 +913,20 @@ $router->get('/api/messages/threads/{id}', function (array $params) {
         : array_reverse(Database::fetchAll("SELECT * FROM msg_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 300", [(int)$t['id']]));
     if ($rows) {
         $maxId = max(array_map(fn($r) => (int)$r['id'], $rows));
-        $col = $t['my_side'] === 'student' ? 'student_last_read' : 'teacher_last_read';
+        $col = $t['slot'] === 'student' ? 'student_last_read' : 'teacher_last_read';
         Database::query("UPDATE msg_threads SET $col = GREATEST($col, ?) WHERE id = ?", [$maxId, (int)$t['id']]);
     }
-    $other = Database::fetch("SELECT name FROM users WHERE id = ?", [$t['my_side'] === 'student' ? (int)$t['teacher_user_id'] : (int)$t['student_user_id']]);
+    $otherUid = $t['slot'] === 'student' ? (int)$t['teacher_user_id'] : (int)$t['student_user_id'];
+    $other = Database::fetch("SELECT name FROM users WHERE id = ?", [$otherUid]);
+    $otherName = $other['name'] ?? '';
+    $subject = $t['subject'];
+    if ($t['is_staff']) {
+        $c = msgColleagues((int)$user['id'], [$otherUid])[$otherUid] ?? null;
+        if ($c) { $otherName = $c['name']; $subject = $c['designation']; }
+    }
     $reason = msgFrozenReason($user, $t['my_side']);
     Response::success([
-        'thread' => ['id' => (int)$t['id'], 'subject' => $t['subject'], 'my_side' => $t['my_side'], 'other_name' => $other['name'] ?? ''],
+        'thread' => ['id' => (int)$t['id'], 'subject' => $subject, 'my_side' => $t['my_side'], 'other_name' => $otherName, 'type' => $t['is_staff'] ? 'staff' : 'st'],
         'messages' => array_map(fn($r) => msgOut($r), $rows),
         'can_send' => $reason === null, 'frozen_reason' => $reason,
     ]);
@@ -760,7 +934,7 @@ $router->get('/api/messages/threads/{id}', function (array $params) {
 
 // POST /api/messages/threads/{id} (multipart: kind = text|image|video|audio, body?, file?, duration?) — send
 $router->post('/api/messages/threads/{id}', function (array $params) {
-    $user = Auth::requireAnyRole(['student', 'teacher']);
+    $user = Auth::requireAnyRole(array_merge(['student'], MSG_STAFF_ROLES));
     msgEnsureSchema();
     if (msgUploadTooBig()) {
         Response::validationError(['file' => 'This file is too large for the server (limit ' . ini_get('post_max_size') . ').']);
@@ -771,7 +945,10 @@ $router->post('/api/messages/threads/{id}', function (array $params) {
 
     $reason = msgFrozenReason($user, $side);
     if ($reason !== null) Response::forbidden($reason);
-    if ($side === 'student') {
+    if ($t['is_staff']) {
+        $otherUid = $t['slot'] === 'student' ? (int)$t['teacher_user_id'] : (int)$t['student_user_id'];
+        if (!msgIsStaff($user) || !msgColleagues($uid, [$otherUid])) Response::forbidden('This person is no longer an active teacher or staff member.');
+    } elseif ($side === 'student') {
         // still a teacher of one of the student's subjects?
         $st = msgStudentRow($uid);
         if (!$st || msgTeacherOfStudent($st, (int)$t['teacher_user_id']) === null) {
@@ -783,14 +960,14 @@ $router->post('/api/messages/threads/{id}', function (array $params) {
     $msg = msgReadPosted($uid, $side);
     $kind = $msg['kind']; $body = (string)$msg['body'];
 
-    $id = Database::insert('msg_messages', ['thread_id' => (int)$t['id'], 'sender_user_id' => $uid, 'sender_role' => $side] + $msg);
-    $col = $side === 'student' ? 'student_last_read' : 'teacher_last_read';
+    $id = Database::insert('msg_messages', ['thread_id' => (int)$t['id'], 'sender_user_id' => $uid, 'sender_role' => $t['is_staff'] ? 'staff' : $side] + $msg);
+    $col = $t['slot'] === 'student' ? 'student_last_read' : 'teacher_last_read';
     Database::query(
         "UPDATE msg_threads SET last_message_at = NOW(), last_preview = ?, $col = GREATEST($col, ?) WHERE id = ?",
         [msgPreview($kind, $body), (int)$id, (int)$t['id']]
     );
 
-    $to = $side === 'student' ? (int)$t['teacher_user_id'] : (int)$t['student_user_id'];
+    $to = $t['slot'] === 'student' ? (int)$t['teacher_user_id'] : (int)$t['student_user_id'];
     msgPush($to, $uid, 'New message from ' . ($user['name'] ?? 'MJADC'), msgPreview($kind, $body));
 
     $row = Database::fetch("SELECT * FROM msg_messages WHERE id = ?", [(int)$id]);
@@ -922,13 +1099,16 @@ $router->get('/api/admin/messages/threads', function () {
     Auth::requireRole('admin');
     msgEnsureSchema();
     $q = trim((string)($_GET['q'] ?? ''));
+    $type = (string)($_GET['type'] ?? '');
     $p = [];
-    $where = '';
+    $conds = [];
+    if ($type === 'staff' || $type === 'st') { $conds[] = "t.thread_type = ?"; $p[] = $type; }
     if ($q !== '') {
-        $where = "WHERE su.name LIKE ? OR tu.name LIKE ? OR s.student_id LIKE ? OR t.subject LIKE ?";
+        $conds[] = "(su.name LIKE ? OR tu.name LIKE ? OR s.student_id LIKE ? OR t.subject LIKE ?)";
         $like = '%' . $q . '%';
-        $p = [$like, $like, $like, $like];
+        array_push($p, $like, $like, $like, $like);
     }
+    $where = $conds ? 'WHERE ' . implode(' AND ', $conds) : '';
     $rows = Database::fetchAll(
         "SELECT t.*, su.name AS student_name, tu.name AS teacher_name, s.student_id AS student_code, s.class AS student_class,
                 (SELECT COUNT(*) FROM msg_messages m WHERE m.thread_id = t.id) AS total,
@@ -945,7 +1125,7 @@ $router->get('/api/admin/messages/threads', function () {
         $p
     );
     Response::success(array_map(fn($r) => [
-        'id' => (int)$r['id'], 'subject' => $r['subject'],
+        'id' => (int)$r['id'], 'subject' => $r['subject'], 'type' => $r['thread_type'] ?? 'st',
         'student' => ['user_id' => (int)$r['student_user_id'], 'name' => $r['student_name'], 'student_id' => $r['student_code'], 'class' => $r['student_class'], 'frozen' => (bool)$r['student_frozen']],
         'teacher' => ['user_id' => (int)$r['teacher_user_id'], 'name' => $r['teacher_name'], 'frozen' => (bool)$r['teacher_frozen']],
         'last_message_at' => $r['last_message_at'], 'last_preview' => $r['last_preview'],
@@ -966,7 +1146,7 @@ $router->get('/api/admin/messages/threads/{id}', function (array $params) {
     $rows = Database::fetchAll("SELECT * FROM msg_messages WHERE thread_id = ? ORDER BY id ASC LIMIT 2000", [(int)$t['id']]);
     Response::success([
         'thread' => [
-            'id' => (int)$t['id'], 'subject' => $t['subject'],
+            'id' => (int)$t['id'], 'subject' => $t['subject'], 'type' => $t['thread_type'] ?? 'st',
             'student' => ['user_id' => (int)$t['student_user_id'], 'name' => $t['student_name']],
             'teacher' => ['user_id' => (int)$t['teacher_user_id'], 'name' => $t['teacher_name']],
         ],

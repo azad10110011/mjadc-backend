@@ -94,7 +94,7 @@ $router->get('/api/student/results', function () {
         $t = $mine;
         $t['position'] = $merit[(string)$mine['student_id']]['position'] ?? null;
         $t['total_marks'] = $merit[(string)$mine['student_id']]['total_marks'] ?? transcriptTotalMarks($mine);
-        $t['position_out_of'] = count($merit);
+        $t['position_out_of'] = $merit[(string)$mine['student_id']]['out_of'] ?? count($merit);
         $t['exam_id'] = (int)$exam['id'];
         $t['verify_token'] = transcriptVerifyToken((string)$mine['student_id'], (int)$exam['id']);
         if (function_exists('verifyCodeFor')) $t['verify_code'] = verifyCodeFor('transcript', ['s' => (string)$mine['student_id'], 'e' => (int)$exam['id']]);

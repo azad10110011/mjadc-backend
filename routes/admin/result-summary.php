@@ -5,8 +5,8 @@
 // Uses transcriptBuild() (routes/admin/transcript.php) so GPA / fail / absent / optional
 // rules are exactly the same as the transcript.
 //
-// Merit position: transcriptMeritPositions() — counted across the whole exam (all groups),
-// so it matches the transcript. Only passed students get a position (GPA desc, then total marks desc;
+// Merit position: transcriptMeritPositions() — counted across the whole exam (all groups) or within each
+// group, as the admin chose (site setting position_scope, Session 39), so it matches the transcript. Only passed students get a position (GPA desc, then total marks desc;
 // equal GPA + equal total share a position). Failed students have no position and come after.
 
 $router->post('/api/admin/result-summary', function () {
@@ -30,7 +30,7 @@ $router->post('/api/admin/result-summary', function () {
         Response::notFound('Exam not found');
     }
 
-    // Position is counted across the whole exam (all groups), same as the transcript (Session 75)
+    // Position: whole exam or own group (admin setting), same as the transcript (Session 75 / 39)
     $all = transcriptBuild($exam);
     $merit = transcriptMeritPositions($all);
 
@@ -100,6 +100,7 @@ $router->post('/api/admin/result-summary', function () {
     Response::success([
         'exam' => ['id' => (int)$exam['id'], 'year' => $exam['year'], 'class' => $exam['class'], 'exam_name' => $exam['exam_name']],
         'group' => $group,
+        'position_scope' => transcriptPositionScope(),
         'stats' => [
             'registered' => $appeared + $noResult,
             'appeared' => $appeared,

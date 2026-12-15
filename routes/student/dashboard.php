@@ -9,17 +9,35 @@ $router->get('/api/student/dashboard', function () {
         Response::notFound('Student profile not found');
     }
 
-    // Last exam result
-    $lastResult = Database::fetch(
-        "SELECT e.exam_name, e.class, e.year, AVG(er.gpa) as gpa
-         FROM exam_results er
-         JOIN exams e ON er.exam_id = e.id
-         WHERE er.student_id = ? AND er.status = 'published'
-         GROUP BY e.exam_name, e.class, e.year
-         ORDER BY e.year DESC, er.created_at DESC
+    // Last exam result — Session 51: the newest exam whose results are FULLY published for this
+    // student (same rule as My Results), with the official GPA from transcriptBuild(): optional
+    // subject bonus included, 0.00 when failed. (Before: AVG of the subject GPAs — no optional bonus.)
+    $lastResult = null;
+    $exam = Database::fetch(
+        "SELECT e.id, e.exam_name, e.class, e.year
+         FROM exams e
+         JOIN exam_results er ON er.exam_id = e.id AND er.student_id = ?
+         GROUP BY e.id
+         HAVING SUM(er.status = 'published') = COUNT(er.id)
+         ORDER BY e.year DESC, MAX(COALESCE(er.published_at, er.updated_at)) DESC, e.id DESC
          LIMIT 1",
         [$student['id']]
     );
+    if ($exam && function_exists('transcriptBuild')) {
+        $one = transcriptBuild($exam, (string)$student['student_id'], '', true);
+        $t = $one[0] ?? null;
+        if ($t && !empty($t['subjects'])) {
+            $passed = strtoupper((string)$t['overall_grade']) !== 'F';
+            $lastResult = [
+                'exam_name' => $exam['exam_name'],
+                'class' => $exam['class'],
+                'year' => $exam['year'],
+                'gpa' => number_format($passed ? (float)$t['overall_gpa'] : 0, 2, '.', ''),
+                'grade' => $passed ? $t['overall_grade'] : 'F',
+                'status' => $passed ? 'Passed' : 'Failed',
+            ];
+        }
+    }
 
     // Fee summary
     $feeSummary = Database::fetch(

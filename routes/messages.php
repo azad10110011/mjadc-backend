@@ -529,7 +529,7 @@ if (!function_exists('msgEnsureSchema')) {
     {
         $label = ['image' => '📷 Photo', 'video' => '🎬 Video', 'audio' => '🎤 Voice message'][$kind] ?? '';
         $text = trim((string)$body);
-        if ($kind === 'text') return mb_substr($text, 0, 150);
+        if ($kind === 'text' || $kind === 'call') return mb_substr($text, 0, 150);
         return $label . ($text !== '' ? ': ' . mb_substr($text, 0, 120) : '');
     }
 

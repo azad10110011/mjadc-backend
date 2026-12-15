@@ -15,14 +15,35 @@ $router->get('/api/principal/results/publish', function () {
              GROUP BY e.id ORDER BY e.year DESC, e.id DESC LIMIT 1",
             [$group]
         );
-        $results = $exam ? Database::fetchAll(
-            "SELECT s.student_id, s.name, ROUND(SUM(er.total), 2) AS total_mark, ROUND(AVG(er.gpa), 2) AS gpa,
-                    'approved' AS status, COUNT(*) AS subjects
-             FROM exam_results er JOIN students s ON s.id = er.student_id
-             WHERE er.exam_id = ? AND er.status = 'approved' AND s.student_group = ?
-             GROUP BY s.id, s.student_id, s.name ORDER BY s.student_id",
-            [$exam['id'], $group]
-        ) : [];
+        $results = [];
+        if ($exam) {
+            // Session 41: GPA and failed subjects come from the transcript builder (optional-subject bonus,
+            // fail → GPA 0, absent, multi-paper subjects) — before: a plain AVG of subject GPAs and no fail count.
+            $approved = [];
+            foreach (Database::fetchAll(
+                "SELECT s.student_id, COUNT(*) AS n FROM exam_results er JOIN students s ON s.id = er.student_id
+                 WHERE er.exam_id = ? AND er.status = 'approved' AND s.student_group = ?
+                 GROUP BY s.student_id",
+                [$exam['id'], $group]
+            ) as $r) $approved[(string)$r['student_id']] = (int)$r['n'];
+            $built = $approved ? transcriptBuild($exam, '', $group, true) : [];
+            foreach ($built as $t) {
+                $sid = (string)$t['student_id'];
+                if (!isset($approved[$sid]) || empty($t['subjects'])) continue;
+                $fails = resultFailSubjects($t);
+                $results[] = [
+                    'student_id' => $t['student_id'],
+                    'name' => $t['name'],
+                    'gpa' => number_format((float)$t['overall_gpa'], 2),
+                    'grade' => $t['overall_grade'],
+                    'total_mark' => transcriptTotalMarks($t),
+                    'fail_count' => count($fails),
+                    'fail_subjects' => $fails,
+                    'status' => 'approved',
+                    'subjects' => count($t['subjects']),
+                ];
+            }
+        }
         $data[] = [
             'department' => $group,
             'exam_name' => $exam['exam_name'] ?? '',

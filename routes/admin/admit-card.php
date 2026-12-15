@@ -24,12 +24,34 @@ if (!function_exists('examFormStudents')) {
             "SELECT s.id AS sid, s.user_id, s.student_id, s.name, s.name_bn, s.father_name, s.mother_name,
                     s.date_of_birth, s.registration_no, s.class, s.section,
                     s.student_group, s.student_type, s.academic_session, s.class_roll,
-                    s.photo_path, s.optional_subject, s.selective_subjects
+                    s.photo_path, s.optional_subject, s.selective_subjects, s.custom_fields
              FROM students s
              WHERE $where
              ORDER BY s.class_roll + 0, s.student_id",
             $params
         );
+        // Session 84 distinction: the real academic session (e.g. "2026-27") lives in the custom field
+        // "Session"; the academic_session column holds the HSC batch YEAR (e.g. 2028). The admit card's
+        // "Session" field should show the session string, so override it with the custom value when set
+        // (falling back to the column). The batch year stays available as hsc_batch.
+        foreach ($rows as &$r) {
+            $custom = json_decode((string)($r['custom_fields'] ?? ''), true);
+            $session = '';
+            if (is_array($custom)) {
+                foreach (['Session', 'Academic Session'] as $label) {
+                    foreach ($custom as $k => $v) {
+                        if (is_scalar($v) && strcasecmp(trim((string)$k), $label) === 0 && trim((string)$v) !== '') {
+                            $session = trim((string)$v);
+                            break 2;
+                        }
+                    }
+                }
+            }
+            $r['hsc_batch'] = $r['academic_session'] ?? '';
+            if ($session !== '') $r['academic_session'] = $session;
+            unset($r['custom_fields']);
+        }
+        unset($r);
         // Opaque QR code per student+exam — the printed admit-card QR carries this, never student_id (Session 134).
         $year = (int)($data['year'] ?? 0);
         $examName = (string)($data['exam_name'] ?? '');

@@ -11,3 +11,15 @@
 <FilesMatch "\.(php|phtml|php\d|phar|cgi|pl|py|sh)$">
     Require all denied
 </FilesMatch>
+
+# Session 52: Android apps (Mobile App Downloads) — send the real Android package type and as a
+# download. A wrong type (text/plain, octet-stream) makes browsers treat the file as suspicious.
+AddType application/vnd.android.package-archive .apk
+<IfModule mod_headers.c>
+    <FilesMatch "\.apk$">
+        Header set Content-Type "application/vnd.android.package-archive"
+        Header set Content-Disposition "attachment"
+        Header set X-Content-Type-Options "nosniff"
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

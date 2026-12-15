@@ -41,6 +41,7 @@ $examFeeStatus = function (int $studentUserId, string $year, string $examName) u
     $total = $examFeeTotal($examName, $cls);
     $due = $total > 0 ? max(0, $total - $paid - $waived) : 0.0;
     return [
+        'applied' => duesIsApplied(duesAppliedFor((int)$year, $examName), $cls, $studentUserId, $paid, $waived), // Session 46
         'records' => count($rows) > 0,
         'paid' => count($rows) > 0,
         'paid_total' => $paid,
@@ -185,7 +186,100 @@ $router->post('/api/admin/exam-fees/status', function () use ($examFeeTotal) {
             'will_pay_within' => $meta[$uid]['will_pay_within'] ?? null,
         ]);
     }
-    Response::success(['total_fee' => $total, 'students' => $map]);
+    // Session 46: classes where the fee is applied to selected students only => [class => [user ids]]
+    $applied = array_map(fn($set) => array_keys($set), duesAppliedFor($year, $examName));
+    Response::success(['total_fee' => $total, 'students' => $map, 'applied' => (object)$applied]);
+});
+
+// ---------------------------------------------------------------------------
+// Session 46 — Exam Fee Set › Apply: which students owe an exam fee.
+// GET  /api/admin/exam-fees/applies?year=&class=&exam_name=   → mode + every student of the class
+// POST /api/admin/exam-fees/applies { year, class, exam_name, mode: 'all'|'selected', user_ids: [] }
+//   'all'      = every student of the class owes the fee (also students added later) — removes the list
+//   'selected' = only the ticked students owe it (students who already paid / were waived always count)
+// ---------------------------------------------------------------------------
+$router->get('/api/admin/exam-fees/applies', function () use ($examFeeTotal) {
+    Auth::requireAnyRole(['admin', 'exam_controller']);
+    $year = (int)($_GET['year'] ?? 0);
+    $class = trim((string)($_GET['class'] ?? ''));
+    $examName = duesExamBase((string)($_GET['exam_name'] ?? ''));
+    if ($year < 2000 || $class === '' || $examName === '') Response::validationError(['year, class and exam_name are required']);
+
+    $applied = duesAppliedFor($year, $examName);
+    $fee = $examFeeTotal($examName, $class);
+    $paid = []; $waived = [];
+    foreach (Database::fetchAll("SELECT student_user_id u, SUM(amount) a FROM exam_fees WHERE year = ? AND exam_name = ? GROUP BY student_user_id", [$year, $examName]) as $r) $paid[(int)$r['u']] = (float)$r['a'];
+    foreach (Database::fetchAll("SELECT student_user_id u, SUM(amount) a FROM exam_fee_waivers WHERE year = ? AND exam_name = ? GROUP BY student_user_id", [$year, $examName]) as $r) $waived[(int)$r['u']] = (float)$r['a'];
+
+    $students = [];
+    foreach (Database::fetchAll(
+        "SELECT user_id, student_id, name, student_group, class_roll FROM students
+         WHERE class = ? AND user_id IS NOT NULL ORDER BY student_group, CAST(class_roll AS UNSIGNED), student_id",
+        [$class]
+    ) as $r) {
+        $uid = (int)$r['user_id'];
+        $p = $paid[$uid] ?? 0.0; $w = $waived[$uid] ?? 0.0;
+        $isApplied = duesIsApplied($applied, $class, $uid, $p, $w);
+        $students[] = [
+            'user_id' => $uid, 'student_id' => $r['student_id'], 'name' => $r['name'],
+            'group' => $r['student_group'], 'class_roll' => $r['class_roll'],
+            'applied' => $isApplied, 'selected' => isset($applied[$class][$uid]),
+            'paid' => $p, 'waived' => $w,
+            'locked' => $p > 0 || $w > 0,
+            'due' => $isApplied && $fee > 0 ? max(0, round($fee - $p - $w, 2)) : 0,
+        ];
+    }
+    Response::success([
+        'year' => $year, 'class' => $class, 'exam_name' => $examName, 'fee' => $fee,
+        'mode' => isset($applied[$class]) ? 'selected' : 'all',
+        'students' => $students,
+    ]);
+});
+
+$router->post('/api/admin/exam-fees/applies', function () {
+    $user = Auth::requireRole('admin');
+    $d = json_decode(file_get_contents('php://input'), true) ?: [];
+    $year = (int)($d['year'] ?? 0);
+    $class = trim((string)($d['class'] ?? ''));
+    $examName = duesExamBase((string)($d['exam_name'] ?? ''));
+    $mode = ($d['mode'] ?? '') === 'selected' ? 'selected' : 'all';
+    if ($year < 2000 || $class === '' || $examName === '') Response::validationError(['year, class and exam_name are required']);
+    duesApplyEnsureSchema();
+
+    $ids = [];
+    if ($mode === 'selected') {
+        $want = array_values(array_unique(array_filter(array_map('intval', (array)($d['user_ids'] ?? [])), fn($x) => $x > 0)));
+        if ($want) {
+            $ph = implode(',', array_fill(0, count($want), '?'));
+            $ids = array_map('intval', array_column(Database::fetchAll(
+                "SELECT user_id FROM students WHERE class = ? AND user_id IN ($ph)", [$class, ...$want]
+            ), 'user_id'));
+        }
+    }
+
+    $pdo = Database::getInstance();
+    $pdo->beginTransaction();
+    try {
+        Database::query("DELETE FROM exam_fee_applies WHERE year = ? AND class = ? AND exam_name = ?", [$year, $class, $examName]);
+        if ($mode === 'selected') {
+            foreach (array_merge([0], $ids) as $uid) {
+                Database::query(
+                    "INSERT INTO exam_fee_applies (year, class, exam_name, student_user_id, applied_by) VALUES (?, ?, ?, ?, ?)",
+                    [$year, $class, $examName, $uid, $user['id']]
+                );
+            }
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+    Response::success(
+        ['mode' => $mode, 'count' => count($ids)],
+        $mode === 'all'
+            ? "$examName $year ($class): fee applied to all students"
+            : "$examName $year ($class): fee applied to " . count($ids) . ' selected student(s)'
+    );
 });
 
 // ---------------------------------------------------------------------------

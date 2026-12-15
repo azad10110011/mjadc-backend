@@ -17,6 +17,7 @@ $router->post('/api/admin/result-summary', function () {
     $class = trim((string)($data['class'] ?? ''));
     $examName = trim((string)($data['exam_name'] ?? ''));
     $group = trim((string)($data['group'] ?? ''));
+    $dueFilter = trim((string)($data['due_filter'] ?? 'all')); // Session 43: payment filter (DUES_FILTERS keys)
 
     if ($year === '' || $class === '' || $examName === '') {
         Response::validationError(['year, class, and exam_name are required']);
@@ -34,10 +35,25 @@ $router->post('/api/admin/result-summary', function () {
     $all = transcriptBuild($exam);
     $merit = transcriptMeritPositions($all);
 
+    // Fee status of every student in the exam (positions stay counted over the whole exam)
+    $dueStatus = [];
+    $codeToId = [];
+    if ($all) {
+        $codes = array_values(array_unique(array_map(fn($t) => (string)$t['student_id'], $all)));
+        $stRows = Database::fetchAll(
+            "SELECT id, user_id, class, student_id FROM students WHERE student_id IN (" . implode(',', array_fill(0, count($codes), '?')) . ")",
+            $codes
+        );
+        foreach ($stRows as $r) $codeToId[(string)$r['student_id']] = (int)$r['id'];
+        $dueStatus = duesStatusFor($stRows, (int)$exam['year'], (string)$exam['exam_name']);
+    }
+    $dueOf = fn(string $code) => isset($codeToId[$code]) ? ($dueStatus[$codeToId[$code]] ?? null) : null;
+
     $rows = [];
     $noResult = 0;
     foreach ($all as $t) {
         if ($group !== '' && (string)$t['group'] !== $group) continue;
+        if ($dueFilter !== 'all' && !duesMatches($dueOf((string)$t['student_id']), $dueFilter)) continue;
         if (empty($t['subjects'])) { $noResult++; continue; }
 
         $totalMarks = 0.0;
@@ -74,6 +90,7 @@ $router->post('/api/admin/result-summary', function () {
             'passed' => strtoupper((string)$t['overall_grade']) !== 'F',
             'failed_subjects' => $failedSubjects,
             'position' => $merit[(string)$t['student_id']]['position'] ?? null,
+            'dues' => $dueOf((string)$t['student_id']),
             'merit_index' => $merit[(string)$t['student_id']]['merit_index'] ?? PHP_INT_MAX,
         ];
     }
@@ -101,6 +118,7 @@ $router->post('/api/admin/result-summary', function () {
         'exam' => ['id' => (int)$exam['id'], 'year' => $exam['year'], 'class' => $exam['class'], 'exam_name' => $exam['exam_name']],
         'group' => $group,
         'position_scope' => transcriptPositionScope(),
+        'due_filter' => $dueFilter,
         'stats' => [
             'registered' => $appeared + $noResult,
             'appeared' => $appeared,

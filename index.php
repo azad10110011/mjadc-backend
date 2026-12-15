@@ -198,6 +198,7 @@ require __DIR__ . '/routes/admin/id-cards.php'; // GET /api/admin/id-cards (rest
 require __DIR__ . '/routes/admin/card-templates.php'; // ID card designer templates + QR verify helpers (2026-11-20)
 require __DIR__ . '/routes/public/id-verify.php'; // public ID card QR scan (needs card-templates.php above)
 require __DIR__ . '/routes/admin/doc-designs.php'; // Transcript / Admit Card look (colors, orientation) (2026-11-24)
+require __DIR__ . '/routes/admin/design-library.php'; // named saved designs per document (needs card-templates + doc-designs above) (2026-12-15)
 require __DIR__ . '/routes/admin/exam-absents.php'; // admin-set absent students; blocks teacher mark entry (2026-11-24)
 require __DIR__ . '/routes/student/results.php'; // GET /api/student/results (restored, Session 77); needs transcript.php
 require __DIR__ . '/routes/teacher/attendance.php'; // teacher + admin attendance, /api/teacher/subjects (restored, Session 77)
@@ -220,6 +221,7 @@ require __DIR__ . '/routes/profile-card.php'; // dashboard profile card + admin 
 require __DIR__ . '/routes/student-docs.php'; // student images: receipts, admission forms … (Session 123)
 require __DIR__ . '/routes/result-images.php'; // teachers' result sheet pictures (Session 123)
 require __DIR__ . '/routes/messages.php';
+require __DIR__ . '/routes/calls.php'; // audio / video calls inside message conversations (Session 40)
 require __DIR__ . '/routes/app-downloads.php'; // mobile app .apk downloads on the login pages (Session 35) // student ↔ subject-teacher messaging + admin moderation (Session 27)
 require __DIR__ . '/routes/public/exam-fee-verify.php';
 require __DIR__ . '/routes/public/verify.php'; // unified opaque-code QR verify (needs the *Result builders above) (Session 134)

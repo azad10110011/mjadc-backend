@@ -15,13 +15,13 @@
 return [
     // ---------------- Admin → Exam Management ----------------
     ['key' => '/p_Xk7mN/results', 'label' => 'All Results', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/results', 'GET /api/admin/subjects/tree']],
-    ['key' => '/p_Xk7mN/result-summary', 'label' => 'Result Summary', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['POST /api/admin/result-summary']],
-    ['key' => '/p_Xk7mN/transcript', 'label' => 'Transcript', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['POST /api/admin/transcript']],
+    ['key' => '/p_Xk7mN/result-summary', 'label' => 'Result Summary', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['POST /api/admin/result-summary', 'GET /api/admin/design-library']],
+    ['key' => '/p_Xk7mN/transcript', 'label' => 'Transcript', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['POST /api/admin/transcript', 'GET /api/admin/design-library']],
     ['key' => '/p_Xk7mN/transcript-verify', 'label' => 'Transcript QR Verify', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/transcript-verify']],
     ['key' => '/p_Xk7mN/exams-groups', 'label' => 'Exams & Groups', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/exams', '* /api/admin/catalog'], 'grantable' => false],
     ['key' => '/p_Xk7mN/exam-routine', 'label' => 'Exam Routine', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/exam-routines']],
     ['key' => '/p_Xk7mN/exam-paper-selection', 'label' => 'Exam Paper Selection', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/exam-papers', 'GET /api/admin/subjects/tree']],
-    ['key' => '/p_Xk7mN/admit-card', 'label' => 'Admit Card', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/admit-card', '* /api/admin/admit-card-config', 'GET /api/admin/exam-papers']],
+    ['key' => '/p_Xk7mN/admit-card', 'label' => 'Admit Card', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/admit-card', '* /api/admin/admit-card-config', 'GET /api/admin/exam-papers', 'GET /api/admin/design-library']],
     ['key' => '/p_Xk7mN/app-downloads', 'label' => 'Mobile App Downloads', 'group' => 'Admin', 'roles' => [], 'apis' => ['* /api/admin/app-downloads'], 'grantable' => false], // Session 35: admin only
     ['key' => '/p_Xk7mN/upload-result', 'label' => 'Upload Marks (Bulk, any subject)', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/teacher/results'], 'grantable' => false], // Session 34: admin only
     ['key' => '/p_Xk7mN/mark-entry-form', 'label' => 'Mark Entry Form', 'group' => 'Admin › Internal Exam Management', 'roles' => [], 'apis' => ['* /api/admin/mark-entry-form']],
@@ -90,7 +90,7 @@ return [
     ['key' => '/p_Xk7mN/contact', 'label' => 'Contact Info', 'group' => 'Admin', 'roles' => [], 'apis' => ['* /api/admin/contact']],
     ['key' => '/p_Xk7mN/font-settings', 'label' => 'Font Settings', 'group' => 'Admin', 'roles' => [], 'apis' => ['* /api/admin/settings']],
     ['key' => '/p_Xk7mN/settings', 'label' => 'Site Settings', 'group' => 'Admin', 'roles' => [], 'apis' => ['* /api/admin/settings']],
-    ['key' => '/p_Xk7mN/id-cards', 'label' => 'ID Cards', 'group' => 'Admin', 'roles' => [], 'apis' => ['GET /api/admin/id-cards']],
+    ['key' => '/p_Xk7mN/id-cards', 'label' => 'ID Cards', 'group' => 'Admin', 'roles' => [], 'apis' => ['GET /api/admin/id-cards', 'GET /api/admin/design-library']],
 
     // ---------------- Teacher ----------------
     ['key' => '/p_R2t9b/upload-result', 'label' => 'Upload Result', 'group' => 'Teacher', 'roles' => ['teacher'], 'apis' => ['* /api/teacher/results']],
@@ -108,7 +108,7 @@ return [
     // ---------------- Exam Controller ----------------
     ['key' => '/p_H3v5d/upload-result', 'label' => 'Upload Result', 'group' => 'Exam Controller', 'roles' => ['exam_controller'], 'apis' => ['* /api/teacher/results', '* /api/exam-controller/results/upload']],
     ['key' => '/p_H3v5d/approve-result', 'label' => 'Approve Result', 'group' => 'Exam Controller', 'roles' => ['exam_controller'], 'apis' => ['* /api/exam-controller/results']],
-    ['key' => '/p_H3v5d/transcript', 'label' => 'Transcript', 'group' => 'Exam Controller', 'roles' => ['exam_controller'], 'apis' => ['POST /api/admin/transcript']],
+    ['key' => '/p_H3v5d/transcript', 'label' => 'Transcript', 'group' => 'Exam Controller', 'roles' => ['exam_controller'], 'apis' => ['POST /api/admin/transcript', 'GET /api/admin/design-library']],
 
     // ---------------- Principal ----------------
     ['key' => '/p_W4q6z/add-teacher', 'label' => 'Add Teacher', 'group' => 'Principal', 'roles' => ['principal'], 'apis' => ['* /api/principal/teachers']],

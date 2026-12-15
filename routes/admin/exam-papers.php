@@ -53,14 +53,17 @@ $router->get('/api/admin/exam-papers', function () {
         } else {
             // 'all' -> every paper of the subject is included
             $papers = Database::fetchAll(
-                "SELECT id FROM subject_papers WHERE parent_id = ? ORDER BY name",
+                "SELECT id, name, code FROM subject_papers WHERE parent_id = ? ORDER BY name",
                 [$row['subject_id']]
             );
             foreach ($papers as $p) {
                 $selections[] = [
                     'subject_id' => (int)$row['subject_id'],
                     'paper_id' => (int)$p['id'],
-                    'paper_name' => null,
+                    // Session 47: names too, so the Exam Routine can list each paper ("107 English-1")
+                    'paper_name' => $p['name'],
+                    'paper_code' => $p['code'],
+                    'subject_name' => $row['subject_name'],
                     'selection_key' => 'paper-' . $p['id'],
                     'display_mode' => $row['calculation_mode'] === 'average' ? 'average' : 'separate',
                 ];

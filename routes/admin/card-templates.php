@@ -149,34 +149,69 @@ function cardFieldKeys(string $audience): array
 if (!function_exists('cardDefaultAdmitTemplate')) {
 function cardDefaultAdmitTemplate(): array
 {
-    $navy = '#1e3a5f';
+    // Session 58: bold, eye-catching default — navy header band, gold accents, framed photo / QR,
+    // accented details panel, gold routine bar and a navy footer strip. Print-safe solid colours.
+    $navy = '#1e3a5f';     // brand
+    $gold = '#d4a017';     // accent
+    $slate = '#475569';    // muted titles
+    $ink = '#0f172a';      // values
     $els = [
-        ['id' => 'frame', 'type' => 'box', 'x' => 0, 'y' => 0, 'w' => 190, 'h' => 134, 'z' => 0, 'border' => $navy, 'radius' => 2],
-        ['id' => 'logo', 'type' => 'image', 'src' => 'logo', 'x' => 22, 'y' => 4, 'w' => 15, 'h' => 15, 'z' => 2],
-        ['id' => 'cname', 'type' => 'field', 'field' => 'college_name', 'x' => 38, 'y' => 4.5, 'w' => 128, 'h' => 8, 'z' => 2, 'fontSize' => 17, 'bold' => true, 'color' => $navy, 'align' => 'center'],
-        ['id' => 'caddr', 'type' => 'field', 'field' => 'college_address', 'x' => 38, 'y' => 12.5, 'w' => 128, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#4b5563', 'align' => 'center'],
-        ['id' => 'title', 'type' => 'text', 'text' => 'ADMIT CARD', 'x' => 75, 'y' => 19.5, 'w' => 40, 'h' => 6.5, 'z' => 2, 'fontSize' => 11, 'bold' => true, 'color' => '#ffffff', 'bg' => $navy, 'align' => 'center', 'radius' => 3],
-        ['id' => 'exam', 'type' => 'field', 'field' => 'exam_label', 'x' => 20, 'y' => 27, 'w' => 150, 'h' => 5.5, 'z' => 2, 'fontSize' => 10.5, 'bold' => true, 'color' => '#111827', 'align' => 'center'],
-        ['id' => 'photo', 'type' => 'photo', 'x' => 7, 'y' => 35, 'w' => 24, 'h' => 29, 'z' => 2, 'border' => $navy],
+        ['id' => 'frame', 'type' => 'box', 'x' => 0, 'y' => 0, 'w' => 190, 'h' => 134, 'z' => 0, 'border' => $navy],
+
+        // Header band: logo in a white circle, college name in white, address + EIIN.
+        ['id' => 'band', 'type' => 'box', 'x' => 0, 'y' => 0, 'w' => 190, 'h' => 22, 'z' => 1, 'bg' => $navy],
+        ['id' => 'bandline', 'type' => 'box', 'x' => 0, 'y' => 22, 'w' => 190, 'h' => 1.2, 'z' => 1, 'bg' => $gold],
+        ['id' => 'logobg', 'type' => 'box', 'x' => 8, 'y' => 1.5, 'w' => 19, 'h' => 19, 'z' => 2, 'bg' => '#ffffff', 'border' => $gold, 'radius' => 9.5],
+        ['id' => 'logo', 'type' => 'image', 'src' => 'logo', 'x' => 9.5, 'y' => 3, 'w' => 16, 'h' => 16, 'z' => 3],
+        ['id' => 'cname', 'type' => 'field', 'field' => 'college_name', 'x' => 30, 'y' => 2.4, 'w' => 130, 'h' => 8.4, 'z' => 3, 'fontSize' => 18.5, 'bold' => true, 'color' => '#ffffff', 'align' => 'center'],
+        ['id' => 'caddr', 'type' => 'field', 'field' => 'college_address', 'x' => 30, 'y' => 10.6, 'w' => 130, 'h' => 4.6, 'z' => 3, 'fontSize' => 9, 'color' => '#dbeafe', 'align' => 'center'],
+        ['id' => 'eiin', 'type' => 'text', 'text' => 'EIIN: 116826  •  Established 1994', 'x' => 30, 'y' => 15.2, 'w' => 130, 'h' => 4.2, 'z' => 3, 'fontSize' => 7.5, 'color' => '#fde68a', 'align' => 'center'],
+
+        // Gold ribbon + exam title.
+        ['id' => 'title', 'type' => 'text', 'text' => 'ADMIT CARD', 'x' => 68, 'y' => 25, 'w' => 54, 'h' => 6.8, 'z' => 3, 'fontSize' => 12.5, 'bold' => true, 'color' => $navy, 'bg' => $gold, 'align' => 'center', 'radius' => 3.6],
+        ['id' => 'exam', 'type' => 'field', 'field' => 'exam_label', 'x' => 20, 'y' => 32.3, 'w' => 150, 'h' => 5.4, 'z' => 2, 'fontSize' => 11, 'bold' => true, 'color' => $navy, 'align' => 'center'],
+
+        // Photo with a gold frame.
+        ['id' => 'photobg', 'type' => 'box', 'x' => 7, 'y' => 38.5, 'w' => 27, 'h' => 30, 'z' => 1, 'bg' => $gold, 'radius' => 1.2],
+        ['id' => 'photo', 'type' => 'photo', 'x' => 8, 'y' => 39.5, 'w' => 25, 'h' => 28, 'z' => 2],
+
+        // Details panel with a navy accent bar on the left.
+        ['id' => 'panel', 'type' => 'box', 'x' => 37, 'y' => 38.5, 'w' => 119, 'h' => 30, 'z' => 1, 'bg' => '#f1f5f9', 'border' => '#e2e8f0', 'radius' => 1.5],
+        ['id' => 'panelbar', 'type' => 'box', 'x' => 37, 'y' => 38.5, 'w' => 1.8, 'h' => 30, 'z' => 2, 'bg' => $navy],
+
+        // QR in a gold-bordered white tile.
+        ['id' => 'qrbg', 'type' => 'box', 'x' => 159.5, 'y' => 38.5, 'w' => 25, 'h' => 25, 'z' => 1, 'bg' => '#ffffff', 'border' => $gold, 'radius' => 1.5],
+        ['id' => 'qr', 'type' => 'qr', 'x' => 160.5, 'y' => 39.5, 'w' => 23, 'h' => 23, 'z' => 2],
+        ['id' => 'qrcap', 'type' => 'text', 'text' => 'Scan to verify', 'x' => 157, 'y' => 64, 'w' => 30, 'h' => 4, 'z' => 2, 'fontSize' => 6.8, 'bold' => true, 'color' => $navy, 'align' => 'center'],
     ];
-    $left = [['student_id', 'Roll Number:'], ['father_name', "Father's Name:"], ['class', 'Class:'], ['student_type', 'Student Type:']];
+    $left = [['student_id', 'Roll No:'], ['father_name', "Father's Name:"], ['class', 'Class:'], ['student_type', 'Student Type:']];
     $right = [['name', 'Student Name:'], ['mother_name', "Mother's Name:"], ['student_group', 'Group:'], ['academic_session', 'Session:']];
-    foreach ([[$left, 35, 62], [$right, 98, 64]] as [$rows, $x, $w]) {
-        $y = 36;
+    foreach ([[$left, 41, 55], [$right, 97, 58]] as [$rows, $x, $w]) {
+        $y = 39.8;
         foreach ($rows as [$key, $label]) {
-            $els[] = ['id' => 'f_' . $key, 'type' => 'field', 'field' => $key, 'label' => $label, 'x' => $x, 'y' => $y, 'w' => $w, 'h' => 6, 'z' => 2, 'fontSize' => 9.5, 'color' => '#1f2937', 'align' => 'left'];
+            // Muted title + dark bold value: "Student Name:  Mst. Modina Khatun".
+            $els[] = ['id' => 'f_' . $key, 'type' => 'field', 'field' => $key, 'label' => $label, 'x' => $x, 'y' => $y, 'w' => $w, 'h' => 6.2, 'z' => 3,
+                'fontSize' => 9.4, 'color' => $ink, 'bold' => true, 'align' => 'left',
+                'labelColor' => $slate, 'labelBold' => false];
             $y += 7;
         }
     }
-    $els[] = ['id' => 'qr', 'type' => 'qr', 'x' => 166, 'y' => 35, 'w' => 19, 'h' => 19, 'z' => 2];
-    $els[] = ['id' => 'qrcap', 'type' => 'text', 'text' => 'Fee Verify QR', 'x' => 162, 'y' => 54.5, 'w' => 27, 'h' => 4, 'z' => 2, 'fontSize' => 6.5, 'bold' => true, 'color' => '#374151', 'align' => 'center'];
-    $els[] = ['id' => 'routine', 'type' => 'routine', 'x' => 7, 'y' => 66, 'w' => 176, 'h' => 48, 'z' => 2, 'fontSize' => 8, 'color' => '#1f2937', 'bg' => $navy, 'border' => '#9ca3af'];
-    $els[] = ['id' => 'rcap', 'type' => 'text', 'text' => 'Exam Routine (own subjects only)', 'x' => 45, 'y' => 114.5, 'w' => 100, 'h' => 4, 'z' => 2, 'fontSize' => 8, 'italic' => true, 'color' => '#4b5563', 'align' => 'center'];
-    $els[] = ['id' => 'sl1', 'type' => 'line', 'x' => 12, 'y' => 126, 'w' => 55, 'h' => 0.3, 'z' => 2, 'color' => '#374151'];
-    $els[] = ['id' => 'st1', 'type' => 'text', 'text' => 'Controller of Examinations', 'x' => 12, 'y' => 127, 'w' => 55, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#1f2937', 'align' => 'center'];
-    $els[] = ['id' => 'sl2', 'type' => 'line', 'x' => 123, 'y' => 126, 'w' => 55, 'h' => 0.3, 'z' => 2, 'color' => '#374151'];
-    $els[] = ['id' => 'st2', 'type' => 'text', 'text' => 'Principal', 'x' => 123, 'y' => 127, 'w' => 55, 'h' => 5, 'z' => 2, 'fontSize' => 9, 'color' => '#1f2937', 'align' => 'center'];
-    return ['width_mm' => 190, 'height_mm' => 134, 'background' => '#ffffff', 'elements' => $els];
+    // Gold routine bar + table (navy header).
+    $els[] = ['id' => 'rhead', 'type' => 'text', 'text' => 'EXAMINATION ROUTINE  —  only the subjects this student will sit for', 'x' => 7, 'y' => 70, 'w' => 176, 'h' => 5.2, 'z' => 2, 'fontSize' => 8.8, 'bold' => true, 'color' => $navy, 'bg' => $gold, 'align' => 'center', 'radius' => 1];
+    $els[] = ['id' => 'routine', 'type' => 'routine', 'x' => 7, 'y' => 75.2, 'w' => 176, 'h' => 43.6, 'z' => 2, 'fontSize' => 8, 'color' => '#1f2937', 'bg' => $navy, 'border' => '#cbd5e1'];
+    // Signatures.
+    $els[] = ['id' => 'sl1', 'type' => 'line', 'x' => 12, 'y' => 123.4, 'w' => 55, 'h' => 0.35, 'z' => 2, 'color' => $navy];
+    $els[] = ['id' => 'st1', 'type' => 'text', 'text' => 'Controller of Examinations', 'x' => 12, 'y' => 124.1, 'w' => 55, 'h' => 4.4, 'z' => 2, 'fontSize' => 8.5, 'bold' => true, 'color' => $navy, 'align' => 'center'];
+    $els[] = ['id' => 'sl2', 'type' => 'line', 'x' => 123, 'y' => 123.4, 'w' => 55, 'h' => 0.35, 'z' => 2, 'color' => $navy];
+    $els[] = ['id' => 'st2', 'type' => 'text', 'text' => 'Principal', 'x' => 123, 'y' => 124.1, 'w' => 55, 'h' => 4.4, 'z' => 2, 'fontSize' => 8.5, 'bold' => true, 'color' => $navy, 'align' => 'center'];
+    // Navy footer strip with the instruction in white.
+    $els[] = ['id' => 'foot', 'type' => 'box', 'x' => 0, 'y' => 129.4, 'w' => 190, 'h' => 4.6, 'z' => 1, 'bg' => $navy];
+    $els[] = ['id' => 'note', 'type' => 'text', 'text' => 'This admit card must be produced in the examination hall.', 'x' => 10, 'y' => 129.6, 'w' => 170, 'h' => 4.2, 'z' => 2, 'fontSize' => 7, 'color' => '#ffffff', 'align' => 'center'];
+    return [
+        'width_mm' => 190, 'height_mm' => 134, 'background' => '#ffffff', 'elements' => $els,
+        // Faint college-logo watermark over the body; admin can move / resize / turn it off in the designer.
+        'watermark' => ['enabled' => true, 'opacity' => 0.08, 'scale' => 58, 'x' => 50, 'y' => 62],
+    ];
 }}
 
 // Default layout per audience (card 54mm x 86mm, portrait). Reproduced by "Reset to default".
@@ -242,6 +277,16 @@ function cardSanitizeLayout(array $in, string $audience): array
         ];
         if (!empty($e['bold'])) $el['bold'] = true;
         if (!empty($e['italic'])) $el['italic'] = true;
+        // Session 55: font family + per-label (title) style overrides.
+        $fontKey = function ($v) { return in_array($v, ['sans', 'serif', 'mono'], true) ? $v : null; };
+        if ($fontKey($e['font'] ?? null)) $el['font'] = $e['font'];
+        if ($type === 'field') {
+            if ($fontKey($e['labelFont'] ?? null)) $el['labelFont'] = $e['labelFont'];
+            if (isset($e['labelSize']) && is_numeric($e['labelSize'])) $el['labelSize'] = $num($e['labelSize'], 3, 72, 8);
+            if (isset($e['labelColor']) && $e['labelColor'] !== '') $el['labelColor'] = $color($e['labelColor'], '#374151');
+            if (isset($e['labelBold'])) $el['labelBold'] = (bool)$e['labelBold'];
+            if (isset($e['labelItalic'])) $el['labelItalic'] = (bool)$e['labelItalic'];
+        }
         if (isset($e['bg']) && $e['bg'] !== '') $el['bg'] = $color($e['bg'], '');
         if (isset($e['border']) && $e['border'] !== '') $el['border'] = $color($e['border'], '');
         if (isset($e['radius'])) $el['radius'] = $num($e['radius'], 0, 50, 0);
@@ -258,7 +303,20 @@ function cardSanitizeLayout(array $in, string $audience): array
         }
         $els[] = $el;
     }
-    return ['width_mm' => $w, 'height_mm' => $h, 'background' => $color($in['background'] ?? '#ffffff', '#ffffff'), 'elements' => $els];
+    $out = ['width_mm' => $w, 'height_mm' => $h, 'background' => $color($in['background'] ?? '#ffffff', '#ffffff'), 'elements' => $els];
+    // Session 55: optional logo watermark (faint centred logo behind everything).
+    $wmIn = is_array($in['watermark'] ?? null) ? $in['watermark'] : [];
+    if (!empty($wmIn['enabled'])) {
+        $out['watermark'] = [
+            'enabled' => true,
+            'opacity' => $num($wmIn['opacity'] ?? 0.1, 0.02, 0.6, 0.1),
+            'scale' => $num($wmIn['scale'] ?? 60, 20, 100, 60),
+            // Session 57: centre of the logo in % of the card (moved with the mouse in the designer)
+            'x' => $num($wmIn['x'] ?? 50, 0, 100, 50),
+            'y' => $num($wmIn['y'] ?? 50, 0, 100, 50),
+        ];
+    }
+    return $out;
 }}
 
 if (!function_exists('cardTemplateFor')) {

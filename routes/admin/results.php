@@ -463,3 +463,12 @@ $router->delete('/api/admin/results/bulk', function () {
 
     Response::success(['deleted' => $deleted], "{$deleted} results deleted");
 });
+
+// Session 83: names of the people who entered / approved marks (id → name) for All Results — names only, so an
+// Admin with "All Results" does not need the Super Admin's Users list.
+$router->get('/api/admin/results/user-names', function () {
+    Auth::requireRole('admin');
+    Response::success(Database::fetchAll(
+        "SELECT DISTINCT u.id, u.name FROM users u WHERE u.id IN (SELECT uploaded_by FROM exam_results WHERE uploaded_by IS NOT NULL UNION SELECT approved_by FROM exam_results WHERE approved_by IS NOT NULL)"
+    ));
+});

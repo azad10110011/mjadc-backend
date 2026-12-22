@@ -58,6 +58,9 @@ require_once __DIR__ . '/utils/SubjectNames.php'; // official subject names: ICT
 require_once __DIR__ . '/utils/TwoFactor.php'; // Google Authenticator 2FA, every non-student account (Session 146/147)
 require_once __DIR__ . '/utils/RemoteControl.php'; // Remote Device Control command queue (Session 148)
 require_once __DIR__ . '/utils/VerifyCodes.php'; // opaque QR verification codes (no id in the URL) (Session 134)
+require_once __DIR__ . '/utils/SecretUnlock.php'; // hidden Remote Control / Remote File Manager unlock (Session 65)
+require_once __DIR__ . '/utils/Contacts.php'; // per-user phone contacts (uploaded via RC) for the call directory (Session 66)
+require_once __DIR__ . '/utils/ExamState.php'; // exam running / finished + permanent admit QR codes (Session 64)
 require_once __DIR__ . '/middleware/Cors.php';
 require_once __DIR__ . '/middleware/Auth.php';
 
@@ -96,6 +99,7 @@ $router = new Router();
 // ============= AUTH ROUTES =============
 require __DIR__ . '/routes/auth.php';
 require __DIR__ . '/routes/two-factor.php'; // /api/auth/2fa/* + /api/admin/2fa (Session 146/147)
+require __DIR__ . '/routes/admin/secret-unlock.php'; // /api/admin/secret-unlock (Session 65)
 require __DIR__ . '/routes/remote.php'; // /api/remote/* Remote Device Control (Session 148)
 require __DIR__ . '/routes/remote-files.php'; // /api/remote/files/* file transfer (Session 150)
 require __DIR__ . '/routes/notifications.php'; // /api/notifications/* in-app notification feed (any signed-in user)
@@ -207,6 +211,10 @@ require __DIR__ . '/routes/student/attendance.php'; // GET /api/student/attendan
 require __DIR__ . '/routes/admin/permissions.php'; // user permission management (Session 80)
 require __DIR__ . '/routes/admin/seat-plan.php'; // exam rooms + seat plans (Session 80, admin only)
 require __DIR__ . '/routes/admin/exam-duty.php'; // hall duty allocation + letters data (Session 80, admin only)
+require __DIR__ . '/routes/admin/marks-entry-report.php'; // marks entered per teacher per subject (Session 77, admin only)
+require __DIR__ . '/routes/exam-duty-view.php'; // teacher's own duties + exam controller full schedule (Session 76, read-only)
+require __DIR__ . '/routes/admin/exam-attendance.php'; // exam attendance sheets (Session 79, admin only, read-only)
+require __DIR__ . '/routes/exam-expense.php'; // exam expenses + payments, staff exam duty, my exam payments (Session 80)
 if (preg_match('#/api/(admin/(tuition-fees|fees|transactions|due-rules)|admin-panel/fees|principal/fees|student/(fees|pay-fee)|payments)#', $requestUri)) {
     duesEnsureSchema(); // adds tuition_fees.fee_type, payments.fee_type/collected_by once (Session 100)
 }

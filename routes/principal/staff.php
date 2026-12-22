@@ -27,7 +27,9 @@ $router->post('/api/principal/staff', function () {
         'default_role' => $data['default_role'] ?? null,
     ]);
 
-    $role = $data['role'] ?? 'administration';
+    $role = (string)($data['role'] ?? 'administration');
+    // Session 83: never Super Admin / Admin from here
+    if (!in_array($role, ['administration', 'staff', 'teacher', 'exam_controller'], true)) $role = 'administration';
     Database::insert('user_roles', ['user_id' => $userId, 'role' => $role]);
 
     $staffId = Database::insert('staff', [

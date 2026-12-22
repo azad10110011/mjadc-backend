@@ -12,6 +12,9 @@ if (file_exists(__DIR__ . '/../.env')) {
         if (!isset($_ENV[$key])) $_ENV[$key] = $val;
     }
 }
+// Session 73: PHP date()/time() in Bangladesh time, whatever the server's own zone is.
+date_default_timezone_set('Asia/Dhaka');
+
 class Database
 {
     private static ?PDO $instance = null;
@@ -32,6 +35,9 @@ class Database
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
+            // Session 73: the live host runs in a US time zone — make NOW()/CURRENT_TIMESTAMP and
+            // TIMESTAMP reads use Bangladesh time (UTC+6, no DST) for every request.
+            try { self::$instance->exec("SET time_zone = '+06:00'"); } catch (\Throwable $e) { /* keep serving */ }
             // Session 121: tell the Update History triggers about this request (IP, device, URL …).
             if (function_exists('auditRequestContext')) {
                 try { auditRequestContext(self::$instance); } catch (\Throwable $e) { /* never block the request */ }

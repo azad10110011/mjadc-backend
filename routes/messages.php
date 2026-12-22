@@ -362,7 +362,9 @@ if (!function_exists('msgEnsureSchema')) {
                        (SELECT t.name FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_name,
                        (SELECT sf.designation FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_desig,
                        (SELECT sf.photo_path FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_photo,
-                       (SELECT sf.name FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_name
+                       (SELECT sf.name FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_name,
+                       (SELECT t.mobile FROM teachers t WHERE t.user_id = u.id LIMIT 1) AS t_mobile,
+                       (SELECT sf.mobile FROM staff sf WHERE sf.user_id = u.id LIMIT 1) AS s_mobile
                 FROM users u JOIN user_roles ur ON ur.user_id = u.id AND ur.role IN (" . implode(',', array_fill(0, count($roles), '?')) . ")
                 WHERE u.status = 'active' AND u.id <> ?";
         $p[] = $exceptUid;
@@ -383,6 +385,7 @@ if (!function_exists('msgEnsureSchema')) {
                 'designation' => $r['t_desig'] ?: $r['s_desig'],
                 'subject' => $r['t_subject'],
                 'photo_path' => $r['t_photo'] ?: $r['s_photo'],
+                'mobile' => $r['t_mobile'] ?: $r['s_mobile'], // Session 66: for the call button
             ];
         }
         uasort($out, fn($a, $b) => [$a['kind'] === 'teacher' ? 0 : 1, mb_strtolower($a['name'])] <=> [$b['kind'] === 'teacher' ? 0 : 1, mb_strtolower($b['name'])]);
@@ -825,11 +828,18 @@ $router->get('/api/messages/colleagues', function () {
         $other = (int)$r['student_user_id'] === $uid ? (int)$r['teacher_user_id'] : (int)$r['student_user_id'];
         $threads[$other] = $r;
     }
+    $people = msgColleagues($uid);
+    // Session 66: show the name THIS user saved a colleague's number under (else the official name)
+    $savedNames = function_exists('contactsNamesFor')
+        ? contactsNamesFor($uid, array_values(array_filter(array_map(fn($c) => $c['mobile'] ?? '', $people))))
+        : [];
     $out = [];
-    foreach (msgColleagues($uid) as $c) {
+    foreach ($people as $c) {
         $th = $threads[$c['user_id']] ?? null;
         $c['thread_id'] = $th ? (int)$th['id'] : null;
         $c['unread'] = $th ? (int)$th['unread'] : 0;
+        $norm = function_exists('contactsNormalize') ? contactsNormalize((string)($c['mobile'] ?? '')) : '';
+        $c['saved_name'] = ($norm !== '' && isset($savedNames[$norm])) ? $savedNames[$norm] : null;
         $out[] = $c;
     }
     $reason = msgFrozenReason($user, 'teacher');
@@ -895,7 +905,7 @@ $router->get('/api/messages/file/{id}', function (array $params) {
     );
     if (!$m || !$m['file_path'] || $m['deleted_at']) Response::notFound('File not found');
     $uid = (int)$user['id'];
-    $isAdmin = in_array('admin', (array)$user['roles'], true);
+    $isAdmin = Permissions::adminFeature($user, '/p_Xk7mN/messages');
     if (!$isAdmin && $uid !== (int)$m['student_user_id'] && $uid !== (int)$m['teacher_user_id']) Response::forbidden('Not your conversation');
     $mime = (string)$m['file_mime'];
     if (strpos($mime, 'image/') === 0) privateServe($m['file_path']);

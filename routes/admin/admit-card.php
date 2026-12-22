@@ -56,8 +56,15 @@ if (!function_exists('examFormStudents')) {
         $year = (int)($data['year'] ?? 0);
         $examName = (string)($data['exam_name'] ?? '');
         if ($year && $examName !== '' && function_exists('verifyCodeFor')) {
+            // Session 64: the code points at the exam row + student row, so it keeps working after the exam's
+            // year / name / class or the student's ID is changed
+            $examIds = [];
             foreach ($rows as &$r) {
-                $r['verify_code'] = verifyCodeFor('admit', ['s' => $r['student_id'], 'y' => $year, 'x' => $examName]);
+                $cls = (string)($r['class'] ?? ($data['class'] ?? ''));
+                $examIds[$cls] ??= (function_exists('catalogEnsureExam') ? catalogEnsureExam((string)$year, $cls, duesExamBase($examName)) : null);
+                $r['verify_code'] = ($examIds[$cls] && !empty($r['sid']) && function_exists('admitCodeFor'))
+                    ? admitCodeFor((int)$r['sid'], (int)$examIds[$cls], (string)$r['student_id'], $year, $examName)
+                    : verifyCodeFor('admit', ['s' => $r['student_id'], 'y' => $year, 'x' => $examName]);
             }
             unset($r);
         }

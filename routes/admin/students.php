@@ -31,9 +31,21 @@ $router->get('/api/admin/students/lookup', function () {
         [$id]
     );
     if (!$s) Response::error('Student not found', 404);
-    // class-based default exam for simplified fee collection
-    $defaults = ['12th' => 'Pre-Test', '11th' => 'Half Yearly'];
-    $s['default_exam'] = $defaults[$s['class']] ?? 'Pre-Test';
+    // Session 67: the exam(s) actually running for this student's class drive fee collection,
+    // not a hardcoded guess. Newest year first; the first one is the default. If the request names a
+    // year with a running exam for the class, that one wins as the default.
+    $reqYear = (int)($_GET['year'] ?? 0);
+    $runs = Database::fetchAll(
+        "SELECT exam_name, year FROM exams WHERE class = ? AND status = 'running' ORDER BY year DESC, id DESC",
+        [$s['class']]
+    );
+    $s['exams'] = array_map(fn($r) => ['exam_name' => $r['exam_name'], 'year' => (int)$r['year']], $runs);
+    $default = null;
+    if ($reqYear) foreach ($runs as $r) { if ((int)$r['year'] === $reqYear) { $default = $r; break; } }
+    if (!$default && $runs) $default = $runs[0];
+    $fallbackName = ['12th' => 'Pre-Test', '11th' => 'Half Yearly'][$s['class']] ?? 'Pre-Test';
+    $s['default_exam'] = $default['exam_name'] ?? $fallbackName;
+    $s['default_year'] = $default ? (int)$default['year'] : ($reqYear ?: (int)date('Y'));
     Response::success($s);
 });
 
@@ -56,6 +68,15 @@ $router->get('/api/admin/students/{id}', function (array $params) {
         $student[$col] = is_array($v) ? $v : [];
     }
     Response::success($student);
+});
+
+// Session 63: a student's dues — tuition / other fees still unpaid, and every exam fee (fee, paid, waived, due)
+// GET /api/admin/students/{id}/dues
+$router->get('/api/admin/students/{id}/dues', function (array $params) {
+    Auth::requireRole('admin');
+    $st = Database::fetch("SELECT id, user_id, student_id, class FROM students WHERE id = ?", [(int)$params['id']]);
+    if (!$st) Response::notFound('Student not found');
+    Response::success(duesStudentDetail($st, !empty($_GET['all']))); // ?all=1: paid rows too (admin edit)
 });
 
 // POST /api/admin/students
@@ -165,7 +186,7 @@ $router->post('/api/admin/students/bulk-change-class', function () {
     $user = Auth::requireRole('admin');
     // Session 119: admin accounts only. requireRole() also lets in non-admins whose permissions cover
     // the URL (e.g. Administration "All Students" = "* /api/admin/students"), so check the role itself.
-    if (!in_array('admin', (array)($user['roles'] ?? []), true)) {
+    if (!Permissions::adminFeature($user, '/p_Xk7mN/class-change')) {
         Response::forbidden('Only an admin can change classes in bulk.');
     }
     $data = json_decode(file_get_contents('php://input'), true);

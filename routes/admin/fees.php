@@ -177,7 +177,8 @@ $router->post('/api/admin/fees/waiver', function () {
     $amount = (float)$data['amount'];
     if ($amount <= 0) Response::validationError(['Waiver amount must be more than 0']);
     // Session 100: one shared rule — the waiver covers the oldest outstanding dues first, never more than is due
-    $left = duesApplyToTuition((int)$student['id'], $amount, 'waiver_amount');
+    // Session 63: optional fee_type / fee_id (admin may waive any type, exam fee rows included)
+    [, $left] = duesWaive((int)$student['id'], $amount, trim((string)($data['fee_type'] ?? '')) ?: null, (int)($data['fee_id'] ?? 0) ?: null, true);
     Response::success(['waiver_amount' => $amount - $left, 'not_applied' => $left], $left > 0 ? 'Waiver applied; ' . $left . ' was more than the outstanding dues and was not applied' : 'Waiver applied successfully');
 });
 
@@ -236,4 +237,64 @@ $router->get('/api/admin/fees/collected-summary', function () {
         'payments' => $payments,
         'collectors' => array_map(fn($c) => $c['collected_by'], $collectors),
     ]);
+});
+
+// ---------------------------------------------------------------------------
+// Session 63: admin add / edit / delete of single fee rows (any month, any fee type)
+//   POST   /api/admin/fees/row        { student_id (code), year, month (0 = one-time), fee_type, amount_due }
+//   PUT    /api/admin/fees/row/{id}   { year?, month?, fee_type?, amount_due?, amount_paid?, waiver_amount? }
+//   DELETE /api/admin/fees/row/{id}
+if (!function_exists('feeRowClean')) {
+function feeRowClean(array $d, array $cur = []): array
+{
+    $v = array_merge($cur, array_intersect_key($d, array_flip(['year', 'month', 'fee_type', 'amount_due', 'amount_paid', 'waiver_amount'])));
+    $errors = [];
+    $year = (int)($v['year'] ?? 0); $month = (int)($v['month'] ?? -1);
+    if ($year < 2000 || $year > 2100) $errors[] = 'Enter a valid year';
+    if ($month < 0 || $month > 12) $errors[] = 'Month must be 1–12 (or 0 for a one-time fee)';
+    $type = trim((string)($v['fee_type'] ?? ''));
+    if ($type === '' || mb_strlen($type) > 50) $errors[] = 'Fee type is required (max 50 characters)';
+    foreach (['amount_due', 'amount_paid', 'waiver_amount'] as $k) {
+        if (isset($v[$k]) && (!is_numeric($v[$k]) || (float)$v[$k] < 0)) $errors[] = str_replace('_', ' ', $k) . ' must be 0 or more';
+    }
+    if ($errors) Response::validationError($errors);
+    return ['year' => $year, 'month' => $month, 'fee_type' => $type,
+        'amount_due' => round((float)($v['amount_due'] ?? 0), 2), 'amount_paid' => round((float)($v['amount_paid'] ?? 0), 2),
+        'waiver_amount' => round((float)($v['waiver_amount'] ?? 0), 2)];
+}}
+
+$router->post('/api/admin/fees/row', function () {
+    Auth::requireRole('admin');
+    duesEnsureSchema();
+    $d = json_decode(file_get_contents('php://input'), true) ?: [];
+    $st = Database::fetch("SELECT id FROM students WHERE student_id = ?", [trim((string)($d['student_id'] ?? ''))]);
+    if (!$st) Response::notFound('Student not found');
+    $v = feeRowClean($d);
+    if ($v['amount_due'] <= 0) Response::validationError(['Amount must be more than 0']);
+    if (Database::fetch("SELECT id FROM tuition_fees WHERE student_id = ? AND year = ? AND month = ? AND fee_type = ?", [$st['id'], $v['year'], $v['month'], $v['fee_type']])) {
+        Response::validationError(["This student already has {$v['fee_type']} for that month — edit it instead"]);
+    }
+    Database::query("INSERT INTO tuition_fees (student_id, year, month, fee_type, amount_due, amount_paid, waiver_amount) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [$st['id'], $v['year'], $v['month'], $v['fee_type'], $v['amount_due'], $v['amount_paid'], $v['waiver_amount']]);
+    Response::created(['id' => (int)Database::getInstance()->lastInsertId()], 'Fee added');
+});
+
+$router->put('/api/admin/fees/row/{id}', function ($params) {
+    Auth::requireRole('admin');
+    $cur = Database::fetch("SELECT * FROM tuition_fees WHERE id = ?", [(int)$params['id']]);
+    if (!$cur) Response::notFound('Fee row not found');
+    $v = feeRowClean(json_decode(file_get_contents('php://input'), true) ?: [], $cur);
+    if (Database::fetch("SELECT id FROM tuition_fees WHERE student_id = ? AND year = ? AND month = ? AND fee_type = ? AND id <> ?", [$cur['student_id'], $v['year'], $v['month'], $v['fee_type'], $cur['id']])) {
+        Response::validationError(["This student already has {$v['fee_type']} for that month"]);
+    }
+    Database::query("UPDATE tuition_fees SET year = ?, month = ?, fee_type = ?, amount_due = ?, amount_paid = ?, waiver_amount = ? WHERE id = ?",
+        [$v['year'], $v['month'], $v['fee_type'], $v['amount_due'], $v['amount_paid'], $v['waiver_amount'], $cur['id']]);
+    Response::success($v, 'Fee updated');
+});
+
+$router->delete('/api/admin/fees/row/{id}', function ($params) {
+    Auth::requireRole('admin');
+    if (!Database::fetch("SELECT id FROM tuition_fees WHERE id = ?", [(int)$params['id']])) Response::notFound('Fee row not found');
+    Database::query("DELETE FROM tuition_fees WHERE id = ?", [(int)$params['id']]);
+    Response::success(null, 'Fee deleted');
 });

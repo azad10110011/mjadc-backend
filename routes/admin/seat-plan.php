@@ -75,8 +75,17 @@ function seatPlanEnsureSchema(): void
         CONSTRAINT fk_seat_room FOREIGN KEY (room_id) REFERENCES exam_rooms(id) ON DELETE CASCADE,
         CONSTRAINT fk_seat_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    // Session 79: which students a plan seats — all, exam fee paid, or every due paid (exam fee + tuition)
+    if (!Database::fetch("SHOW COLUMNS FROM seat_plans LIKE 'student_filter'")) {
+        Database::query("ALTER TABLE seat_plans ADD COLUMN student_filter VARCHAR(12) NOT NULL DEFAULT 'all' AFTER classes, ADD COLUMN filtered_out INT NOT NULL DEFAULT 0 AFTER student_filter");
+    }
     $done = true;
 }}
+
+if (!function_exists('seatPlanStudentFilter')) {
+/** all | exam_paid | all_paid (anything else = all). */
+function seatPlanStudentFilter($v): string { return in_array($v, ['exam_paid', 'all_paid'], true) ? $v : 'all'; }
+}
 
 if (!function_exists('seatPlanDoorPositions')) {
 /** Door spots: wall (front = board side, back, left, right) + place along that wall. */
@@ -219,10 +228,16 @@ function seatPlanGenerate(int $planId): array
     }
     $ph = implode(',', array_fill(0, count($classes), '?'));
     $students = Database::fetchAll(
-        "SELECT id, student_id, name, class, student_group, gender FROM students WHERE class IN ($ph)
+        "SELECT id, user_id, student_id, name, class, student_group, gender FROM students WHERE class IN ($ph)
          ORDER BY " . catalogGroupOrderSql('student_group') . ", class, student_id",
         $classes
     );
+    // Session 79: seat only exam-fee-paid / all-dues-paid students when the plan says so (status at generation time)
+    $filter = seatPlanStudentFilter($plan['student_filter'] ?? 'all');
+    $filteredOut = 0;
+    if ($filter !== 'all' && function_exists('duesFilterRows')) {
+        [$students, , $filteredOut] = duesFilterRows($students, (int)$plan['year'], (string)$plan['exam_name'], $filter);
+    }
     $remaining = [];
     foreach ($students as $s) $remaining[(int)$s['id']] = $s;
 
@@ -302,8 +317,17 @@ function seatPlanGenerate(int $planId): array
             $warnings[] = count($ids) . " $g student(s) could not be seated (not enough eligible room capacity): " . implode(', ', array_slice($ids, 0, 15)) . (count($ids) > 15 ? ' …' : '');
         }
     }
-    Database::query("UPDATE seat_plans SET warnings = ?, generated_at = NOW() WHERE id = ?", [json_encode($warnings), $planId]);
-    return ['placed' => count($assign), 'total' => count($students), 'warnings' => $warnings];
+    Database::query("UPDATE seat_plans SET warnings = ?, filtered_out = ?, generated_at = NOW() WHERE id = ?", [json_encode($warnings), $filteredOut, $planId]);
+    return ['placed' => count($assign), 'total' => count($students), 'filtered_out' => $filteredOut, 'student_filter' => $filter, 'warnings' => $warnings];
+}}
+
+if (!function_exists('seatPlanResultMessage')) {
+function seatPlanResultMessage(string $verb, array $r): string
+{
+    $who = ['exam_paid' => 'exam-fee-paid ', 'all_paid' => 'all-fees-paid '][$r['student_filter'] ?? 'all'] ?? '';
+    $msg = "Seat plan $verb: {$r['placed']} of {$r['total']} {$who}students seated";
+    if (!empty($r['filtered_out'])) $msg .= " ({$r['filtered_out']} left out: fees not paid)";
+    return $msg;
 }}
 
 // ---------------- plans ----------------
@@ -336,9 +360,10 @@ $router->post('/api/admin/seat-plan/plans', function () {
     if (!$classes) $errors[] = 'Select at least one class';
     if ($errors) Response::validationError($errors);
     $name = trim((string)($d['name'] ?? '')) ?: "$exam $year (" . implode(' + ', $classes) . ')';
-    $id = Database::insert('seat_plans', ['name' => mb_substr($name, 0, 150), 'year' => $year, 'exam_name' => $exam, 'classes' => json_encode($classes), 'created_by' => $user['id']]);
+    $filter = seatPlanStudentFilter($d['student_filter'] ?? 'all');
+    $id = Database::insert('seat_plans', ['name' => mb_substr($name, 0, 150), 'year' => $year, 'exam_name' => $exam, 'classes' => json_encode($classes), 'student_filter' => $filter, 'created_by' => $user['id']]);
     $result = seatPlanGenerate((int)$id);
-    Response::success(['id' => (int)$id] + $result, "Seat plan generated: {$result['placed']} of {$result['total']} students seated");
+    Response::success(['id' => (int)$id] + $result, seatPlanResultMessage('generated', $result));
 });
 
 $router->post('/api/admin/seat-plan/plans/{id}/generate', function ($params) {
@@ -346,8 +371,10 @@ $router->post('/api/admin/seat-plan/plans/{id}/generate', function ($params) {
     seatPlanEnsureSchema();
     $id = (int)$params['id'];
     if (!Database::fetch("SELECT id FROM seat_plans WHERE id = ?", [$id])) Response::notFound('Seat plan not found');
+    $d = json_decode(file_get_contents('php://input'), true) ?: [];
+    if (isset($d['student_filter'])) Database::query("UPDATE seat_plans SET student_filter = ? WHERE id = ?", [seatPlanStudentFilter($d['student_filter']), $id]);
     $result = seatPlanGenerate($id);
-    Response::success(['id' => $id] + $result, "Seat plan regenerated: {$result['placed']} of {$result['total']} students seated");
+    Response::success(['id' => $id] + $result, seatPlanResultMessage('regenerated', $result));
 });
 
 $router->get('/api/admin/seat-plan/plans/{id}', function ($params) {

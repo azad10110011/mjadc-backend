@@ -158,7 +158,7 @@ if (!function_exists('twofaEnsureSchema')) {
         if (!twofaApplies($roles)) return false;
         $scope = twofaScope();
         if ($scope === 'all') return true;
-        if ($scope === 'admins') return in_array('admin', twofaRolesArray($roles), true);
+        if ($scope === 'admins') return (bool)array_intersect(['admin', 'sub_admin'], twofaRolesArray($roles));
         return false;
     }
 
@@ -311,6 +311,7 @@ if (!function_exists('twofaEnsureSchema')) {
             'mfa_uid' => (int)$user['id'],
             'client' => $client === 'app' ? 'app' : 'web',
             'pws' => JWTHandler::passwordStamp((string)$user['password_hash']),
+            'sa' => JWTHandler::$superPortal ? 1 : 0, // Session 83
         ], TWOFA_CHALLENGE_TTL);
     }
 
@@ -332,6 +333,9 @@ if (!function_exists('twofaEnsureSchema')) {
             Response::unauthorized('Your sign-in expired. Please enter your password again.');
         }
         $user['roles'] = $user['roles'] ? explode(',', $user['roles']) : [];
+        // Session 83: a Super Admin session is the Super Admin panel only
+        JWTHandler::$superPortal = !empty($d->sa);
+        if (JWTHandler::$superPortal) $user['roles'] = ['admin'];
         return [$user, (string)($d->client ?? 'web')];
     }
 

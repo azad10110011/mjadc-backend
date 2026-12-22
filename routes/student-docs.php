@@ -34,7 +34,7 @@ if (!function_exists('studentDocsEnsureSchema')) {
 
     function studentDocsIsAdmin(array $u): bool
     {
-        return in_array('admin', (array)($u['roles'] ?? []), true);
+        return Permissions::isAdminLike($u);
     }
 
     function studentDocsOut(array $r): array

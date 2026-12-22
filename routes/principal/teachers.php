@@ -30,7 +30,9 @@ $router->post('/api/principal/teachers', function () {
     ]);
 
     // Assign roles
-    $roles = $data['roles'] ?? ['teacher'];
+    // Session 83: the Principal can give only these roles (never Super Admin / Admin)
+    $roles = array_values(array_intersect((array)($data['roles'] ?? ['teacher']), ['teacher', 'exam_controller', 'administration', 'staff']));
+    if (!$roles) $roles = ['teacher'];
     foreach ($roles as $role) {
         Database::insert('user_roles', ['user_id' => $userId, 'role' => $role]);
     }

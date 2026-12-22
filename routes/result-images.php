@@ -35,7 +35,7 @@ if (!function_exists('resultImagesEnsureSchema')) {
     /** Can this user see everyone's result images? */
     function resultImagesSeeAll(array $u): bool
     {
-        return (bool)array_intersect(['admin', 'exam_controller'], (array)($u['roles'] ?? []));
+        return (bool)array_intersect(['admin', 'sub_admin', 'exam_controller'], (array)($u['roles'] ?? []));
     }
 
     function resultImagesOut(array $r): array
@@ -116,7 +116,7 @@ $router->delete('/api/result-images/{id}', function (array $params) {
     resultImagesEnsureSchema();
     $r = Database::fetch("SELECT user_id, file_path FROM result_images WHERE id = ?", [(int)$params['id']]);
     if (!$r) Response::notFound('Picture not found');
-    $isAdmin = in_array('admin', (array)$user['roles'], true);
+    $isAdmin = Permissions::isAdminLike($user);
     if (!$isAdmin && (int)$r['user_id'] !== (int)$user['id']) Response::forbidden('You can delete only your own pictures.');
     Database::query("DELETE FROM result_images WHERE id = ?", [(int)$params['id']]);
     privateDelete($r['file_path']);

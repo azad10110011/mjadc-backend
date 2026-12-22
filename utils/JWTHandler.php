@@ -52,6 +52,13 @@ class JWTHandler
         return substr(hash('sha256', $passwordHash), 0, 12);
     }
 
+    /**
+     * Session 83: the Super Admin signs in only on the Super Admin page / app. A session started there carries
+     * "sa" = 1; Auth::getUser accepts a Super Admin account ONLY with such a session (and never a non-admin one).
+     * Set by the login (portal = super), the 2FA challenge and Auth::getUser (so refreshed tokens keep it).
+     */
+    public static bool $superPortal = false;
+
     public static function generateToken(int $userId, string $email, array $roles, string $client = 'web', string $passwordHash = '', bool $mfa = false): string
     {
         $payload = [
@@ -62,6 +69,7 @@ class JWTHandler
         ];
         if ($passwordHash !== '') $payload['pws'] = self::passwordStamp($passwordHash);
         if ($mfa) $payload['mfa'] = 1; // Session 146: this session passed two-factor authentication
+        if (self::$superPortal) $payload['sa'] = 1; // Session 83: Super Admin session
         return self::encode($payload);
     }
 

@@ -26,6 +26,9 @@ $router->post('/api/exam-controller/results/upload', function () {
     if (!$validator->passes()) {
         Response::validationError($validator->errors());
     }
+    // Session 64: a finished exam takes marks from the admin only
+    examFinishedGuard($user, examIsFinished((int)$data['year'], (string)$data['class'], (string)$data['exam_name']),
+        "{$data['exam_name']} {$data['year']} ({$data['class']})", 'enter or change its marks');
 
     // Get or create exam
     $exam = Database::fetch(
@@ -60,7 +63,7 @@ $router->post('/api/exam-controller/results/upload', function () {
         ];
     }
 
-    $markRule = duesSettings()['mark_entry']; // Session 100: admin fee rule for mark entry
+    $markRule = duesMarkRule((int)$data['year'], (string)$data['exam_name'], (string)$data['class']); // Session 100/81: admin fee rule for mark entry (per exam, else default)
     // Session 140: students the admin marked absent for this exam + subject cannot receive marks.
     $absentIds = function_exists('examAbsentIdsFor') ? examAbsentIdsFor((int)$examId, (string)$data['subject']) : [];
     foreach ($marks as $mark) {
@@ -70,10 +73,9 @@ $router->post('/api/exam-controller/results/upload', function () {
         );
         if (!$student) continue;
         if (isset($absentIds[(int)$student['id']])) continue; // admin marked absent — no marks
-        if ($markRule !== 'all') {
-            $st = duesStatusFor([$student], (int)$data['year'], (string)$data['exam_name']);
-            if (!duesMatches($st[(int)$student['id']] ?? null, $markRule)) continue;
-        }
+        // Session 63f: rule + admin's per-student Allowed / Not allowed choice
+        [$okRows] = duesMarkFilterRows([$student], (int)$data['year'], (string)$data['exam_name'], $markRule);
+        if (!$okRows) continue;
 
         $partsData = $mark['parts_data'] ?? [];
         $lowerParts = [];
@@ -278,6 +280,7 @@ $router->put('/api/exam-controller/results/{id}', function (array $params) {
         Response::notFound('Result not found');
     }
 
+    examFinishedGuard($user, examIsFinishedId((int)$result['exam_id']), 'This exam', 'enter or change its marks'); // Session 64
     // Session 113: stage lock (EC may edit draft/submitted; approved/published are admin-only).
     if (!resultCanEditMarks($user, (string)$result['status'])) {
         Response::forbidden(resultLockReason((string)$result['status']));

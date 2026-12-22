@@ -40,12 +40,52 @@ function examAbsentCanon(string $s): string
 
 // Session 140: admin toggle — do teacher/EC mark-entry pages SHOW absent students (locked) or HIDE them?
 // Stored in site_settings key 'teacher_absent_visibility' as 'show' (default) or 'hide'.
-if (!function_exists('examAbsentVisibility')) {
-function examAbsentVisibility(): string
+// Session 78: that setting is now the DEFAULT for all exams; the admin can set a different rule for a
+// selected exam (year + exam, one class or all classes) in exam_absent_visibility_rules.
+if (!function_exists('examAbsentVisibilityEnsureSchema')) {
+function examAbsentVisibilityEnsureSchema(): void
+{
+    static $done = false;
+    if ($done) return;
+    Database::query(
+        "CREATE TABLE IF NOT EXISTS exam_absent_visibility_rules (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            year INT NOT NULL,
+            class VARCHAR(20) NOT NULL DEFAULT '',
+            exam_name VARCHAR(100) NOT NULL,
+            visibility VARCHAR(4) NOT NULL DEFAULT 'show',
+            updated_by INT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_year_class_exam (year, class, exam_name)
+        )"
+    );
+    if (function_exists('auditTrackTable')) auditTrackTable('exam_absent_visibility_rules');
+    $done = true;
+}}
+
+if (!function_exists('examAbsentVisibilityDefault')) {
+function examAbsentVisibilityDefault(): string
 {
     $row = Database::fetch("SELECT setting_value FROM site_settings WHERE setting_key = 'teacher_absent_visibility' LIMIT 1");
     $v = $row ? strtolower(trim((string)$row['setting_value'])) : 'show';
     return $v === 'hide' ? 'hide' : 'show';
+}}
+
+/** 'show' | 'hide' for an exam: its own class rule, else its all-classes rule, else the default. */
+if (!function_exists('examAbsentVisibility')) {
+function examAbsentVisibility(?int $year = null, ?string $class = null, ?string $examName = null): string
+{
+    if ($year && $examName !== null && trim($examName) !== '') {
+        examAbsentVisibilityEnsureSchema();
+        $row = Database::fetch(
+            "SELECT visibility FROM exam_absent_visibility_rules
+             WHERE year = ? AND LOWER(exam_name) = LOWER(?) AND (class = ? OR class = '')
+             ORDER BY class = '' ASC LIMIT 1",
+            [$year, trim($examName), trim((string)$class)]
+        );
+        if ($row) return $row['visibility'] === 'hide' ? 'hide' : 'show';
+    }
+    return examAbsentVisibilityDefault();
 }}
 
 // Base subjects configured for an exam (for the admin's subject picker).
@@ -256,4 +296,46 @@ $router->delete('/api/admin/exam-absents', function () {
         $r = Database::query("DELETE FROM exam_absents WHERE exam_id = ? AND subject = ? AND student_id IN ($in)", $params);
     }
     Response::success(['removed' => $r->rowCount()], 'Removed from the absent list');
+});
+
+// ---------------------------------------------------------------- Session 78: per-exam absent rule
+// GET    /api/admin/exam-absents/visibility-rules            → { default, rules:[{id,year,class,exam_name,visibility}] }
+// PUT    /api/admin/exam-absents/visibility-rules            { year, class ('' = all classes), exam_name, visibility }
+// DELETE /api/admin/exam-absents/visibility-rules/{id}       → that exam goes back to the default
+$router->get('/api/admin/exam-absents/visibility-rules', function () {
+    Auth::requireRole('admin');
+    examAbsentVisibilityEnsureSchema();
+    $rules = Database::fetchAll("SELECT id, year, class, exam_name, visibility, updated_at FROM exam_absent_visibility_rules ORDER BY year DESC, exam_name, class");
+    foreach ($rules as &$r) { $r['id'] = (int)$r['id']; $r['year'] = (int)$r['year']; }
+    unset($r);
+    Response::success(['default' => examAbsentVisibilityDefault(), 'rules' => $rules]);
+});
+
+$router->put('/api/admin/exam-absents/visibility-rules', function () {
+    $user = Auth::requireRole('admin');
+    examAbsentVisibilityEnsureSchema();
+    $d = json_decode(file_get_contents('php://input'), true) ?: [];
+    $year = (int)($d['year'] ?? 0);
+    $class = trim((string)($d['class'] ?? ''));
+    $exam = trim(preg_replace('/\s+/', ' ', (string)($d['exam_name'] ?? '')));
+    $vis = (string)($d['visibility'] ?? '');
+    $errors = [];
+    if ($year < 2000 || $year > 2100) $errors[] = 'Choose a valid year';
+    if ($exam === '' || mb_strlen($exam) > 100) $errors[] = 'Choose the exam';
+    if (!in_array($class, ['', '11th', '12th', 'Old'], true)) $errors[] = 'Class must be 11th, 12th, Old or all classes';
+    if (!in_array($vis, ['show', 'hide'], true)) $errors[] = 'Rule must be show or hide';
+    if ($errors) Response::validationError($errors);
+    Database::query(
+        "INSERT INTO exam_absent_visibility_rules (year, class, exam_name, visibility, updated_by) VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE visibility = VALUES(visibility), updated_by = VALUES(updated_by)",
+        [$year, $class, $exam, $vis, (int)$user['id']]
+    );
+    Response::success(null, "$exam $year" . ($class !== '' ? " ($class)" : ' (all classes)') . ': absent students will be ' . ($vis === 'hide' ? 'HIDDEN' : 'SHOWN (locked)') . ' on teacher pages.');
+});
+
+$router->delete('/api/admin/exam-absents/visibility-rules/{id}', function ($params) {
+    Auth::requireRole('admin');
+    examAbsentVisibilityEnsureSchema();
+    Database::query("DELETE FROM exam_absent_visibility_rules WHERE id = ?", [(int)$params['id']]);
+    Response::success(null, 'Rule removed — this exam now follows the default.');
 });

@@ -14,7 +14,7 @@
 //   PUT    /api/admin/exam-duty/{plan}/duties/{id}      reassign teacher / toggle fixed
 //   DELETE /api/admin/exam-duty/{plan}/duties/{id}
 //   POST   /api/admin/exam-duty/{plan}/finalize         { finalized: true|false }
-//   GET    /api/admin/exam-duty/{plan}/letters          appointment letter data (finalized schedules only)
+//   GET    /api/admin/exam-duty/{plan}/letters          appointment letter data (finalized or draft — Session 76)
 
 if (!function_exists('dutyEnsureSchema')) {
 function dutyEnsureSchema(): void
@@ -308,8 +308,9 @@ $router->get('/api/admin/exam-duty/plans', function () {
     Auth::requireRole('admin');
     dutyEnsureSchema();
     Response::success(Database::fetchAll(
-        "SELECT p.id, p.name, p.year, p.exam_name, p.classes, COALESCE(c.finalized, 0) AS finalized,
-                (SELECT COUNT(*) FROM exam_duties d WHERE d.plan_id = p.id) AS duties
+        "SELECT p.id, p.name, p.year, p.exam_name, p.classes, p.student_filter, p.filtered_out, COALESCE(c.finalized, 0) AS finalized,
+                (SELECT COUNT(*) FROM exam_duties d WHERE d.plan_id = p.id) AS duties,
+                EXISTS(SELECT 1 FROM exams e WHERE e.year = p.year AND e.exam_name = p.exam_name AND e.status = 'running') AS running
          FROM seat_plans p LEFT JOIN duty_config c ON c.plan_id = p.id ORDER BY p.id DESC"));
 });
 
@@ -553,9 +554,8 @@ $router->post('/api/admin/exam-duty/{plan}/finalize', function ($params) {
 $router->get('/api/admin/exam-duty/{plan}/letters', function ($params) {
     Auth::requireRole('admin');
     $plan = dutyLoadPlan((int)$params['plan']);
-    if (!$plan['config']['finalized']) {
-        Response::validationError(['Finalize the duty schedule first (Hall Duty Allocation → Finalize). Letters use the finalized schedule.']);
-    }
+    // Session 76: letters may be downloaded before the schedule is finalized too (the page shows a
+    // "draft" warning from plan.config.finalized); finalizing is no longer required.
     $sessions = [];
     foreach (dutySessions($plan) as $s) $sessions[$s['key']] = $s;
     $byTeacher = [];

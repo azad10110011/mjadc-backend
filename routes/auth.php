@@ -46,6 +46,13 @@ $router->post('/api/auth/login', function () {
     loginThrottleReset($email); // Session 112: clear the counter on success
 
     $roles = $user['roles'] ? explode(',', $user['roles']) : [];
+    // Session 83: the Super Admin signs in only on the Super Admin page / app (portal = super), and nobody else does.
+    $super = (($data['portal'] ?? '') === 'super');
+    $isSuper = in_array('admin', $roles, true);
+    if ($super && !$isSuper) Response::unauthorized('This sign-in is for the Super Admin only.');
+    if (!$super && $isSuper) Response::unauthorized('This account cannot sign in here.');
+    JWTHandler::$superPortal = $super;
+    if ($super) $roles = ['admin']; // the session is the Super Admin panel only
     // Session 116: the mobile apps ask for a long-lived session ("client":"app").
     $client = (($data['client'] ?? '') === 'app') ? 'app' : 'web';
 

@@ -21,12 +21,12 @@ function examFeeVerifyResult(string $studentCode, int $year, string $exam): arra
     if (substr($exam, -strlen($suffix)) === $suffix) $examVariants[] = substr($exam, 0, -strlen($suffix));
     else $examVariants[] = $exam . $suffix;
 
-    $total = 0.0;
-    foreach ($examVariants as $v) {
-        $sk = 'exam_fee_amount_' . strtolower(str_replace(' ', '_', $v));
-        $row = Database::fetch("SELECT setting_value FROM site_settings WHERE setting_key = ? LIMIT 1", [$sk]);
-        if ($row && (float)$row['setting_value'] > 0) { $total = (float)$row['setting_value']; break; }
-    }
+    // Session 60: same lookup as everywhere else (one-year fee first, then the all-years fee)
+    $total = duesExamFee($exam, (string)$student['class'], $year ?: null);
+    // Session 63: an absent student's fee follows the admin's absent rule
+    $rule = duesAbsentIds($year, $exam, [(int)$student['id']])[(int)$student['id']] ?? null;
+    $absent = (bool)$rule;
+    if ($rule) $total = duesAbsentFee($total, $rule);
     $paid = 0.0; $waived = 0.0; $lastPaid = null; $willPayWithin = null;
     foreach ($examVariants as $variant) {
         foreach (Database::fetchAll("SELECT amount, collected_at FROM exam_fees WHERE student_user_id = ? AND year = ? AND exam_name = ?", [$student['user_id'], $year, $variant]) as $r) {
@@ -39,7 +39,7 @@ function examFeeVerifyResult(string $studentCode, int $year, string $exam): arra
         if ($feeRow) $willPayWithin = $feeRow['will_pay_within'];
     }
     $due = $total > 0 ? max(0, $total - $paid - $waived) : 0.0;
-    $fullyPaid = $total > 0 ? ($paid + $waived >= $total) : ($paid > 0);
+    $fullyPaid = $total > 0 ? ($paid + $waived >= $total) : ($paid > 0 || $absent);
     return [
         'verified' => true, 'kind' => 'admit',
         'student_id' => $student['student_id'], 'name' => $student['name'],

@@ -16,7 +16,7 @@
 //   GET    /api/admin/quick-access/user/{id}     (admin) that user's custom lists
 //   PUT    /api/admin/quick-access/user/{id}     (admin) { panel, items: [...] | null }  null = use default
 
-const QA_PANELS = ['admin', 'principal', 'administration', 'exam_controller', 'teacher', 'staff', 'student'];
+const QA_PANELS = ['admin', 'sub_admin', 'principal', 'administration', 'exam_controller', 'teacher', 'staff', 'student'];
 const QA_MAX_ITEMS = 40;
 
 if (!function_exists('qaEnsureSchema')) {

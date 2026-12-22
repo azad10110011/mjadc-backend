@@ -157,7 +157,7 @@ if (!function_exists('profileCardEnsureSchema')) {
 
     function profileCardRoleLabel(array $roles): string
     {
-        $labels = ['admin' => 'Administrator', 'principal' => 'Principal', 'administration' => 'Administration',
+        $labels = ['admin' => 'Super Admin', 'sub_admin' => 'Admin', 'principal' => 'Principal', 'administration' => 'Administration',
                    'exam_controller' => 'Exam Controller', 'teacher' => 'Teacher', 'staff' => 'Staff', 'student' => 'Student'];
         foreach (array_keys($labels) as $r) if (in_array($r, $roles, true)) return $labels[$r];
         return 'User';

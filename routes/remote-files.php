@@ -18,7 +18,7 @@ function rfBody(): array
 // ADMIN: request a download — creates a transfer + a DOWNLOAD_FILE command.
 // ---------------------------------------------------------------------------
 $router->post('/api/remote/files/download-request', function () {
-    $admin = Auth::requireRole('admin');
+    $admin = remoteRequireAdmin(); // Session 65: admin + unlocked
     remoteEnsureSchema();
     remoteCleanupTransfers();
     $b = rfBody();
@@ -170,7 +170,7 @@ $router->post('/api/remote/files/upload/complete', function () {
 // ADMIN: progress / status (and a signed download URL once completed).
 // ---------------------------------------------------------------------------
 $router->get('/api/remote/files/download-status', function () {
-    Auth::requireRole('admin');
+    remoteRequireAdmin(); // Session 65: admin + unlocked
     remoteEnsureSchema();
     $uuids = array_filter(array_map('trim', explode(',', (string)($_GET['transfer_uuid'] ?? ''))));
     if (!$uuids) Response::validationError(['transfer_uuid' => 'transfer_uuid required']);
@@ -217,7 +217,7 @@ $router->get('/api/remote/files/download', function () {
 // ADMIN: request a ZIP of several completed transfers → returns a signed link.
 // ---------------------------------------------------------------------------
 $router->post('/api/remote/files/download-zip', function () {
-    Auth::requireRole('admin');
+    remoteRequireAdmin(); // Session 65: admin + unlocked
     remoteEnsureSchema();
     $uuids = array_values(array_unique(array_filter(array_map('trim', (array)(rfBody()['transfer_uuids'] ?? [])))));
     if (!$uuids) Response::validationError(['transfer_uuids' => 'Select at least one completed file']);
@@ -282,7 +282,7 @@ $router->get('/api/remote/files/download-zip-stream', function () {
 // ADMIN: cancel a transfer and delete its temp file.
 // ---------------------------------------------------------------------------
 $router->post('/api/remote/files/transfer/cancel', function () {
-    Auth::requireRole('admin');
+    remoteRequireAdmin(); // Session 65: admin + unlocked
     remoteEnsureSchema();
     $uuid = (string)(rfBody()['transfer_uuid'] ?? '');
     $t = Database::fetch("SELECT * FROM remote_file_transfers WHERE transfer_uuid = ?", [$uuid]);

@@ -7,7 +7,7 @@ if (!function_exists('auditRequireAdmin')) {
     function auditRequireAdmin(): array
     {
         $user = Auth::requireRole('admin');
-        if (!in_array('admin', (array)($user['roles'] ?? []), true)) Response::forbidden('Update History is for admins only.');
+        if (!Permissions::adminFeature($user, '/p_Xk7mN/update-history')) Response::forbidden('Update History is for admins only.');
         auditEnsureSchema();
         return $user;
     }

@@ -25,7 +25,14 @@ $router->get('/api/public/verify', function () {
         Response::success($out);
     }
     if ($kind === 'admit' && function_exists('examFeeVerifyResult')) {
-        $out = examFeeVerifyResult((string)($ref['s'] ?? ''), (int)($ref['y'] ?? 0), (string)($ref['x'] ?? ''));
+        // Session 64: the code follows the exam row + student row, so it shows the CURRENT year / name / ID
+        if (function_exists('admitCodeCurrent')) {
+            if (!isset($ref['e'])) $ref = admitCodeUpgrade(strtoupper(trim($code)), $ref);
+            [$s, $y, $x] = admitCodeCurrent($ref);
+        } else {
+            [$s, $y, $x] = [(string)($ref['s'] ?? ''), (int)($ref['y'] ?? 0), (string)($ref['x'] ?? '')];
+        }
+        $out = examFeeVerifyResult($s, $y, $x);
         $out['kind'] = 'admit';
         Response::success($out);
     }

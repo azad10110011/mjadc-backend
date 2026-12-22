@@ -1,5 +1,19 @@
 ﻿<?php
 
+// Session 83: an Admin (sub_admin) may use Teachers / Staff but never create or take over a Super Admin / Admin account.
+function tsCreateRoles($roles, string $fallback): array
+{
+    $ok = ['teacher', 'exam_controller', 'administration', 'principal', 'staff'];
+    $roles = array_values(array_intersect(is_array($roles) ? $roles : [$fallback], $ok));
+    return $roles ?: [$fallback];
+}
+function tsProtectAccount(int $userId, array $editor): void
+{
+    if (Permissions::isAdmin($editor) || !$userId) return;
+    $r = array_column(Database::fetchAll("SELECT role FROM user_roles WHERE user_id = ?", [$userId]), 'role');
+    if (array_intersect(['admin', 'sub_admin'], $r)) Response::forbidden('Only the Super Admin can change the account of a Super Admin or Admin.');
+}
+
 /** Replace the teacher's exam-mark (result) subjects when the request sends result_subjects (Session 90). */
 if (!function_exists('teacherSyncResultSubjects')) {
 function teacherSyncResultSubjects(int $teacherId, array $data): void
@@ -71,7 +85,7 @@ $router->post('/api/admin/teachers-staff/teacher', function () {
             'default_role' => $data['default_role'] ?? null,
         ]);
 
-        $roles = $data['roles'] ?? ['teacher'];
+        $roles = tsCreateRoles($data['roles'] ?? null, 'teacher');
         foreach ($roles as $role) {
             Database::insert('user_roles', ['user_id' => $userId, 'role' => $role]);
         }
@@ -125,7 +139,7 @@ $router->post('/api/admin/teachers-staff/teacher', function () {
 // PUT /api/admin/teachers-staff/teacher/{id}
 $router->put('/api/admin/teachers-staff/teacher/{id}', function (array $params) {
     try {
-        Auth::requireRole('admin');
+        $editor = Auth::requireRole('admin');
         $data = json_decode(file_get_contents('php://input'), true);
         $updateData = [];
         foreach (['name', 'name_bangla', 'name_english', 'designation', 'subject', 'group', 'mobile', 'email', 'joining_date', 'first_mpo_date', 'nid_number', 'whatsapp_number', 'present_address', 'permanent_address', 'gender', 'photo_path', 'pds_id', 'mpo_index', 'blood_group', 'emergency_contact'] as $f) {
@@ -164,6 +178,7 @@ $router->put('/api/admin/teachers-staff/teacher/{id}', function (array $params) 
                 }
                 Database::update('teachers', ['user_id' => $userId], 'id = ?', ['id' => $params['id']]);
             }
+            tsProtectAccount((int)$userId, $editor); // Session 83
             $userUpdate = [];
             if (isset($data['date_of_birth'])) $userUpdate['date_of_birth'] = $data['date_of_birth'];
             if (isset($data['password'])) $userUpdate['password_hash'] = Auth::hashPassword($data['password']);
@@ -212,8 +227,9 @@ $router->put('/api/admin/teachers-staff/teacher/{id}', function (array $params) 
 
 // DELETE /api/admin/teachers-staff/teacher/{id}
 $router->delete('/api/admin/teachers-staff/teacher/{id}', function (array $params) {
-    Auth::requireRole('admin');
+    $editor = Auth::requireRole('admin');
     $teacher = Database::fetch("SELECT user_id FROM teachers WHERE id = ?", [$params['id']]);
+    tsProtectAccount((int)($teacher['user_id'] ?? 0), $editor); // Session 83
 
     // Clean up related records before deleting
     Database::delete('teacher_subjects', 'teacher_id = ?', [$params['id']]);
@@ -265,7 +281,7 @@ $router->post('/api/admin/teachers-staff/staff', function () {
             'default_role' => $data['default_role'] ?? null,
         ]);
 
-        $roles = $data['roles'] ?? ['administration'];
+        $roles = tsCreateRoles($data['roles'] ?? null, 'administration');
         foreach ($roles as $role) {
             Database::insert('user_roles', ['user_id' => $userId, 'role' => $role]);
         }
@@ -304,7 +320,7 @@ $router->post('/api/admin/teachers-staff/staff', function () {
 // PUT /api/admin/teachers-staff/staff/{id}
 $router->put('/api/admin/teachers-staff/staff/{id}', function (array $params) {
     try {
-        Auth::requireRole('admin');
+        $editor = Auth::requireRole('admin');
         $data = json_decode(file_get_contents('php://input'), true);
         $updateData = [];
         foreach (['name', 'name_bangla', 'name_english', 'designation', 'subject', 'mobile', 'email', 'joining_date', 'first_mpo_date', 'nid_number', 'whatsapp_number', 'present_address', 'permanent_address', 'gender', 'photo_path', 'pds_id', 'mpo_index', 'blood_group', 'emergency_contact'] as $f) {
@@ -343,6 +359,7 @@ $router->put('/api/admin/teachers-staff/staff/{id}', function (array $params) {
                 }
                 Database::update('staff', ['user_id' => $userId], 'id = ?', ['id' => $params['id']]);
             }
+            tsProtectAccount((int)$userId, $editor); // Session 83
             $userUpdate = [];
             if (isset($data['date_of_birth'])) $userUpdate['date_of_birth'] = $data['date_of_birth'];
             if (isset($data['password'])) $userUpdate['password_hash'] = Auth::hashPassword($data['password']);
@@ -376,8 +393,9 @@ $router->put('/api/admin/teachers-staff/staff/{id}', function (array $params) {
 
 // DELETE /api/admin/teachers-staff/staff/{id}
 $router->delete('/api/admin/teachers-staff/staff/{id}', function (array $params) {
-    Auth::requireRole('admin');
+    $editor = Auth::requireRole('admin');
     $record = Database::fetch("SELECT user_id FROM staff WHERE id = ?", [$params['id']]);
+    tsProtectAccount((int)($record['user_id'] ?? 0), $editor); // Session 83
 
     // Clean up related records before deleting
     if ($record && $record['user_id']) {

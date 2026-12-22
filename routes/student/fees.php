@@ -72,3 +72,11 @@ $router->post('/api/student/pay-fee', function () {
         'payment_url' => 'https://sandbox.sonalibank.com.bd/api/payment/initiate',
     ], 'Redirecting to payment gateway');
 });
+
+// Session 63: GET /api/student/dues — everything the student owes: unpaid months / fee types and exam fees
+$router->get('/api/student/dues', function () {
+    $user = Auth::requireRole('student');
+    $st = Database::fetch("SELECT id, user_id, student_id, class FROM students WHERE user_id = ?", [$user['id']]);
+    if (!$st) Response::notFound('Student profile not found');
+    Response::success(duesStudentDetail($st));
+});

@@ -30,7 +30,7 @@ if (!function_exists('resultStages')) {
 
     function resultIsAdmin(array $user): bool
     {
-        return in_array('admin', resultUserRoles($user), true);
+        return (bool)array_intersect(['admin', 'sub_admin'], resultUserRoles($user));
     }
 
     /** Can this user edit the MARKS of a row currently in $status? */

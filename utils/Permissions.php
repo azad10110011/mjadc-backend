@@ -6,6 +6,13 @@
  * effective(user) = (catalog items whose default roles the user has) + grants − revokes.
  * Admin users always have everything and are never restricted by this class.
  *
+ * Session 83 — Super Admin / Admin:
+ *   role "admin"     = SUPER ADMIN (shown as "Super Admin"): everything, as before.
+ *   role "sub_admin" = ADMIN (shown as "Admin"): uses the admin pages, but only the features the Super Admin
+ *                      chose in Users › Admin Panel Access (table role_permissions, role = sub_admin). Those
+ *                      count as the role's defaults (also features marked grantable=false), so per-user
+ *                      grants / revokes still work on top. SUPER_ONLY features can never be given.
+ *
  * Backend enforcement happens centrally in Auth::requireRole / requireAnyRole via allows():
  *   • user HAS the route's role  → allowed, unless the request URL belongs ONLY to permissions the
  *                                   admin explicitly revoked for this user;
@@ -18,6 +25,86 @@ class Permissions
     private static ?array $catalog = null;
     private static array $overrideCache = [];
     private static bool $schemaReady = false;
+    private static ?array $rolePermCache = null;
+    private static bool $roleSchemaReady = false;
+
+    public const SUB_ADMIN = 'sub_admin';
+    /** Features that stay with the Super Admin only (user accounts / roles / permissions, 2FA, RC / RFM / CU). */
+    public const SUPER_ONLY = ['/p_Xk7mN/users', '/p_Xk7mN/two-factor', '/p_Xk7mN/rc', '/p_Xk7mN/rfm', '/p_Xk7mN/remote-contacts'];
+    /** Pages of other panels that sit in the admin menu. */
+    private const ADMIN_MENU_EXTRA = ['/p_F7c2j/student-images', '/p_F7c2j/student-images#upload', '/p_F7c2j/dues-list'];
+
+    /** user_roles accepts sub_admin; role_permissions holds the Admin panel features. */
+    public static function ensureRoleSchema(): void
+    {
+        if (self::$roleSchemaReady) return;
+        $col = Database::fetch("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_roles' AND COLUMN_NAME = 'role'");
+        if ($col && stripos((string)$col['COLUMN_TYPE'], 'enum(') === 0 && stripos((string)$col['COLUMN_TYPE'], "'sub_admin'") === false) {
+            Database::query("ALTER TABLE user_roles MODIFY role ENUM('student','teacher','staff','exam_controller','administration','principal','admin','sub_admin') NOT NULL");
+        }
+        Database::query(
+            "CREATE TABLE IF NOT EXISTS role_permissions (
+                role VARCHAR(40) NOT NULL,
+                perm_key VARCHAR(150) NOT NULL,
+                updated_by INT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (role, perm_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        self::$roleSchemaReady = true;
+    }
+
+    /** Catalog items the Super Admin may put in the Admin panel. */
+    public static function adminPanelItems(): array
+    {
+        return array_values(array_filter(self::catalog(), fn($it) =>
+            !in_array($it['key'], self::SUPER_ONLY, true)
+            && (strpos($it['key'], '/p_Xk7mN/') === 0 || in_array($it['key'], self::ADMIN_MENU_EXTRA, true))));
+    }
+
+    /** Feature keys the Super Admin gave the Admin panel. */
+    public static function rolePerms(string $role = self::SUB_ADMIN): array
+    {
+        if (self::$rolePermCache === null) {
+            self::ensureRoleSchema();
+            $allowed = array_flip(array_column(self::adminPanelItems(), 'key'));
+            $map = [];
+            foreach (Database::fetchAll("SELECT role, perm_key FROM role_permissions") as $r) {
+                if ($r['role'] === self::SUB_ADMIN && !isset($allowed[$r['perm_key']])) continue;
+                $map[$r['role']][] = $r['perm_key'];
+            }
+            self::$rolePermCache = $map;
+        }
+        return self::$rolePermCache[$role] ?? [];
+    }
+
+    public static function setRolePerms(string $role, array $keys, int $by): void
+    {
+        self::ensureRoleSchema();
+        Database::query("DELETE FROM role_permissions WHERE role = ?", [$role]);
+        foreach (array_unique($keys) as $k) {
+            Database::query("INSERT INTO role_permissions (role, perm_key, updated_by) VALUES (?, ?, ?)", [$role, $k, $by]);
+        }
+        self::$rolePermCache = null;
+    }
+
+    public static function isSubAdmin(array $user): bool
+    {
+        return in_array(self::SUB_ADMIN, (array)($user['roles'] ?? []), true);
+    }
+
+    /** Super Admin or Admin — for checks inside a feature the user already reached (e.g. "admin may edit a finished exam"). */
+    public static function isAdminLike(array $user): bool
+    {
+        return self::isAdmin($user) || self::isSubAdmin($user);
+    }
+
+    /** Super Admin, or an Admin who has this admin feature (for admin-only actions inside shared endpoints). */
+    public static function adminFeature(array $user, string $key): bool
+    {
+        if (self::isAdmin($user)) return true;
+        return self::isSubAdmin($user) && self::has($user, $key);
+    }
 
     public static function catalog(): array
     {
@@ -88,7 +175,8 @@ class Permissions
     /** Is this permission on by default for these roles? */
     public static function isDefault(array $item, array $roles): bool
     {
-        return (bool)array_intersect($item['roles'], $roles);
+        if (array_intersect($item['roles'], $roles)) return true;
+        return in_array(self::SUB_ADMIN, $roles, true) && in_array($item['key'], self::rolePerms(self::SUB_ADMIN), true);
     }
 
     /** Effective permission keys of a user. */
@@ -103,6 +191,7 @@ class Permissions
             $effect = $ov[$it['key']] ?? null;
             $on = self::isDefault($it, $roles);
             if ($effect === 'revoke') $on = false;
+            if ($on && in_array($it['key'], self::SUPER_ONLY, true) && !array_intersect($it['roles'], $roles)) $on = false;
             if ($effect === 'grant' && $it['grantable']) $on = true;
             if ($on) $out[] = $it['key'];
         }

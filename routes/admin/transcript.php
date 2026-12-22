@@ -40,10 +40,10 @@ $router->post('/api/admin/transcript', function () {
     }
 
     // Session 100: marksheets of students held for unpaid fees are left out (admin may include them)
-    $isAdmin = in_array('admin', array_map('strval', (array)($user['roles'] ?? [])), true) || ($user['role'] ?? '') === 'admin';
+    $isAdmin = Permissions::isAdminLike($user) || ($user['role'] ?? '') === 'admin';
     $includeHeld = $isAdmin && !empty($data['include_held']);
     $heldIds = [];
-    if (duesSettings()['result_hold'] !== 'none' && $transcripts) {
+    if ($transcripts) { // Session 63f: checked even with no hold rule — the admin may hold one student's result
         $codes = array_map(fn($t) => (string)$t['student_id'], $transcripts);
         $rows = Database::fetchAll("SELECT id, user_id, class, student_id FROM students WHERE student_id IN (" . implode(',', array_fill(0, count($codes), '?')) . ")", $codes);
         $dues = duesStatusFor($rows, (int)$exam['year'], (string)$exam['exam_name']);

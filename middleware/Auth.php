@@ -38,6 +38,14 @@ class Auth
             }
 
             $user['roles'] = $user['roles'] ? explode(',', $user['roles']) : [];
+            // Session 83: a Super Admin account works only in a session from the Super Admin sign-in ("sa"),
+            // and such a session is the Super Admin panel only. Older admin sessions must sign in again there.
+            $super = !empty($decoded->sa);
+            if ($super !== in_array('admin', $user['roles'], true)) {
+                return null;
+            }
+            if ($super) $user['roles'] = ['admin'];
+            JWTHandler::$superPortal = $super;
             // Session 146: an admin who has 2FA (or must have it) needs a session that passed 2FA.
             // This also ends older sessions (e.g. 1-year app tokens) once 2FA is turned on.
             $mfa = !empty($decoded->mfa);

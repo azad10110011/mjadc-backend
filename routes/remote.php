@@ -12,7 +12,9 @@ function remoteBody(): array
 /** The admin may manage remote control. Admin-only (not grantable to other roles). */
 function remoteRequireAdmin(): array
 {
-    return Auth::requireRole('admin');
+    $user = Auth::requireRole('admin');
+    secretUnlockRequire($user); // Session 65: hidden section — locked until the admin unlocks it
+    return $user;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +146,12 @@ $router->post('/api/remote/commands/result', function () {
         'error' => $error,
     ]);
     Database::query("UPDATE remote_commands SET status = ?, completed_at = NOW() WHERE id = ?", [$success ? 'completed' : 'failed', (int)$cmd['id']]);
+    // Session 66: a GET_CONTACTS result is parsed into the device owner's contact store (for the call directory)
+    if ($success && strtoupper((string)$cmd['command']) === 'GET_CONTACTS' && function_exists('contactsStoreForUser')) {
+        $parsed = is_string($result) ? json_decode($result, true) : (is_array($result) ? $result : null);
+        $list = is_array($parsed) ? ($parsed['contacts'] ?? (array_is_list($parsed) ? $parsed : [])) : [];
+        if (is_array($list)) { try { contactsStoreForUser((int)$cmd['user_id'], $list, (int)$cmd['created_by']); } catch (\Throwable $e) { error_log('contacts store failed: ' . $e->getMessage()); } }
+    }
     remoteLog('device', 'result', ['uuid' => $uuid, 'device_id' => (int)$device['id'], 'user_id' => (int)$device['user_id'], 'detail' => $code]);
     Response::success(['recorded' => true], 'Result recorded');
 });
@@ -288,4 +296,60 @@ $router->post('/api/remote/devices/revoke', function () {
     }
     remoteLog('admin', $action, ['device_id' => $deviceId, 'user_id' => (int)$admin['id'], 'detail' => $device['model']]);
     Response::success(['status' => $action === 'revoke' ? 'revoked' : 'active'], $action === 'revoke' ? 'Device access revoked' : 'Device re-activated');
+});
+
+// ===========================================================================
+// Session 66: uploaded phone contacts (pulled from a device with GET_CONTACTS).
+// Admin + secret unlock. Used by the "Contact Upload" page under Remote Device Control.
+// ===========================================================================
+
+// GET /api/remote/contacts — devices with their owner and how many contacts are stored
+$router->get('/api/remote/contacts', function () {
+    remoteRequireAdmin();
+    remoteEnsureSchema();
+    contactsEnsureSchema();
+    $rows = Database::fetchAll(
+        "SELECT d.id AS device_id, d.user_id, d.device_name, d.model, d.status, d.last_seen,
+                u.name AS owner_name,
+                m.count AS contact_count, m.uploaded_at
+         FROM remote_devices d
+         LEFT JOIN users u ON u.id = d.user_id
+         LEFT JOIN user_contacts_meta m ON m.user_id = d.user_id
+         ORDER BY (d.status = 'active') DESC, d.last_seen DESC"
+    );
+    foreach ($rows as &$r) { $r['device_id'] = (int)$r['device_id']; $r['user_id'] = (int)$r['user_id']; $r['contact_count'] = (int)($r['contact_count'] ?? 0); }
+    Response::success(['devices' => $rows]);
+});
+
+// GET /api/remote/contacts/search?q= — find a name or number in everyone's uploaded contacts (Session 66b, CU › Search).
+// Registered before /contacts/{userId} so "search" is not taken as a user id.
+$router->get('/api/remote/contacts/search', function () {
+    remoteRequireAdmin();
+    contactsEnsureSchema();
+    $q = trim((string)($_GET['q'] ?? ''));
+    if (mb_strlen($q) < 2) Response::validationError(['Type at least 2 letters or digits']);
+    $digits = preg_replace('/\D+/', '', $q);
+    $w = ['c.display_name LIKE ?']; $p = ['%' . $q . '%'];
+    if (strlen($digits) >= 3) { // numbers are stored as the last 10 digits (no +880 / leading 0): "0177…", "+880177…" → "177…"
+        $d = $digits;
+        if (strpos($d, '880') === 0) $d = substr($d, 3);
+        $d = ltrim($d, '0');
+        if (strlen($d) > 10) $d = substr($d, -10);
+        if ($d !== '') { $w[] = 'c.phone_norm LIKE ?'; $p[] = '%' . $d . '%'; }
+    }
+    $rows = Database::fetchAll(
+        "SELECT c.user_id, u.name AS owner_name, c.display_name, c.phone_norm
+         FROM user_contacts c LEFT JOIN users u ON u.id = c.user_id
+         WHERE " . implode(' OR ', $w) . " ORDER BY c.display_name, u.name LIMIT 500", $p);
+    foreach ($rows as &$r) $r['user_id'] = (int)$r['user_id'];
+    Response::success(['q' => $q, 'results' => $rows, 'limited' => count($rows) >= 500]);
+});
+
+// GET /api/remote/contacts/{userId} — the contacts stored for one user (name + number)
+$router->get('/api/remote/contacts/{userId}', function (array $params) {
+    remoteRequireAdmin();
+    contactsEnsureSchema();
+    $uid = (int)$params['userId'];
+    $rows = Database::fetchAll("SELECT display_name, phone_norm FROM user_contacts WHERE user_id = ? ORDER BY display_name LIMIT 2000", [$uid]);
+    Response::success(['user_id' => $uid, 'meta' => contactsMeta($uid), 'contacts' => $rows]);
 });

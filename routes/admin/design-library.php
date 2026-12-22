@@ -10,7 +10,7 @@
 if (!function_exists('designLibTypes')) {
 function designLibTypes(): array
 {
-    return ['admit', 'id_students', 'id_teachers', 'id_staff', 'transcript', 'summary'];
+    return ['admit', 'id_students', 'id_teachers', 'id_staff', 'transcript', 'summary', 'attendance']; // attendance: Session 85
 }}
 
 if (!function_exists('designLibEnsureSchema')) {

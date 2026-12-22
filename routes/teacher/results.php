@@ -497,14 +497,16 @@ $router->get('/api/teacher/results/load-students', function () {
     // Session 132: students the admin marked absent for this exam + subject (teacher cannot enter their marks).
     $adminAbsentIds = ($examId && function_exists('examAbsentIdsFor')) ? examAbsentIdsFor((int)$examId, (string)$subjectToMatch) : [];
     // Session 140: admin toggle — hide absent students entirely, or show them locked (default).
-    $absentHidden = function_exists('examAbsentVisibility') ? (examAbsentVisibility() === 'hide') : false;
+    // Session 78: the rule can differ per exam (year + exam [+ class]); else the default for all exams.
+    $absentHidden = function_exists('examAbsentVisibility') ? (examAbsentVisibility((int)$year, (string)$class, (string)$examName) === 'hide') : false;
 
     // Class students ordered Science -> Business -> Humanities -> roll
     $allStudents = teacherResultFetchClassStudents($class, $group);
     // Session 100: admin rule — which students subject teachers / exam controller may enter marks for
     // (the admin's own entry is never limited by it — Session 34)
-    $markRule = resultIsAdmin($user) ? 'all' : duesSettings()['mark_entry'];
-    [$allStudents, , $hiddenDue] = duesFilterRows($allStudents, $year, $examName, $markRule);
+    $markRule = resultIsAdmin($user) ? 'all' : duesMarkRule((int)$year, (string)$examName, (string)$class); // Session 81: per exam, else default
+    // Session 63f: plus the admin's per-student Allowed / Not allowed choice (never limits the admin)
+    [$allStudents, , $hiddenDue] = resultIsAdmin($user) ? [$allStudents, [], 0] : duesMarkFilterRows($allStudents, (int)$year, (string)$examName, $markRule);
 
     $result = [];
     foreach ($allStudents as $s) {
@@ -572,6 +574,7 @@ $router->get('/api/teacher/results/load-students', function () {
     Response::success([
         'students' => $result,
         'mark_entry_rule' => $markRule,
+        'exam_finished' => !resultIsAdmin($user) && examIsFinished((int)$year, (string)$class, (string)$examName), // Session 64
         'mark_entry_rule_label' => DUES_FILTERS[$markRule] ?? $markRule,
         'hidden_due' => $hiddenDue,
         'part_configs' => $partConfigs,
@@ -599,6 +602,8 @@ $router->post('/api/teacher/results/upload', function () {
     if (!$year || !$class || !$examName || (!$subject && !$subjectId) || empty($marks)) {
         Response::error('All fields and marks are required', 400);
     }
+    // Session 64: a finished exam takes marks from the admin only
+    examFinishedGuard($user, examIsFinished((int)$year, (string)$class, (string)$examName), "$examName $year ($class)", 'enter or change its marks');
 
     // Verify subject is configured for this exam if subject_id is supplied
     $configuredItems = teacherResultGetConfiguredItems((int)$year, $class, $examName);
@@ -679,14 +684,14 @@ $router->post('/api/teacher/results/upload', function () {
     }
 
     // Session 100: marks can only be entered for students allowed by the admin's fee rule (not for the admin)
-    $markRule = resultIsAdmin($user) ? 'all' : duesSettings()['mark_entry'];
+    $markRule = resultIsAdmin($user) ? 'all' : duesMarkRule((int)$year, (string)$examName, (string)$class); // Session 81: per exam, else default
     $allowedIds = null;
-    if ($markRule !== 'all') {
+    if (!resultIsAdmin($user)) { // Session 63f: rule + admin's per-student Allowed / Not allowed choice
         $codes = array_values(array_unique(array_filter(array_map(fn($m) => (string)($m['student_id'] ?? ''), $marks))));
         $rows = $codes ? Database::fetchAll("SELECT id, user_id, class FROM students WHERE student_id IN (" . implode(',', array_fill(0, count($codes), '?')) . ")", $codes) : [];
-        $st = duesStatusFor($rows, (int)$year, (string)$examName);
+        [$kept] = duesMarkFilterRows($rows, (int)$year, (string)$examName, $markRule);
         $allowedIds = [];
-        foreach ($rows as $r) if (duesMatches($st[(int)$r['id']] ?? null, $markRule)) $allowedIds[(int)$r['id']] = true;
+        foreach ($kept as $r) $allowedIds[(int)$r['id']] = true;
     }
     // Session 132: students the admin marked absent for this exam + subject cannot receive marks.
     $absentIds = function_exists('examAbsentIdsFor') ? examAbsentIdsFor((int)$examId, $subject) : [];
@@ -869,6 +874,7 @@ $router->put('/api/teacher/results/update', function () {
 
     $row = Database::fetch("SELECT * FROM exam_results WHERE id = ?", [$resultId]);
     if (!$row) Response::notFound('Result not found');
+    examFinishedGuard($user, examIsFinishedId((int)$row['exam_id']), 'This exam', 'enter or change its marks'); // Session 64
 
     if (!resultCanEditMarks($user, (string)$row['status'])) {
         Response::forbidden(resultLockReason((string)$row['status']));

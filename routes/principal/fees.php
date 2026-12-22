@@ -67,8 +67,10 @@ $router->get('/api/principal/fees/report', function () {
 });
 
 // POST /api/principal/fees/waiver
+// Session 63: { student_id, amount, fee_type?, fee_id? } — principal (and admin) waive any fee type EXCEPT exam fees
+// (exam fees: Exam Fee Waiver page, exam controller / admin only).
 $router->post('/api/principal/fees/waiver', function () {
-    Auth::requireRole('principal');
+    $user = Auth::requireAnyRole(['principal', 'admin']);
 
     $data = json_decode(file_get_contents('php://input'), true);
     $validator = validate($data);
@@ -88,9 +90,19 @@ $router->post('/api/principal/fees/waiver', function () {
     // Session 100: the waiver amount is spread over the oldest unpaid dues once (it used to be added to EVERY
     // unpaid month, so a 500 waiver on 6 months waived 3000). Never more than is outstanding.
     if ((float)$data['amount'] <= 0) Response::validationError(['Waiver amount must be more than 0']);
-    $left = duesApplyToTuition((int)$student['id'], (float)$data['amount'], 'waiver_amount');
-    if ($left > 0) Response::success(['not_applied' => $left], "Waiver applied; $left was more than the outstanding dues and was not applied");
+    $isAdmin = Permissions::isAdminLike($user);
+    $feeType = trim((string)($data['fee_type'] ?? ''));
+    $feeId = (int)($data['fee_id'] ?? 0) ?: null;
+    if (!$isAdmin && $feeType !== '' && duesIsExamFeeType($feeType)) Response::forbidden('Exam fees can be waived only by the exam controller or admin');
+    if (!$isAdmin && $feeId) {
+        $r = Database::fetch("SELECT fee_type FROM tuition_fees WHERE id = ? AND student_id = ?", [$feeId, $student['id']]);
+        if (!$r) Response::notFound('Fee row not found for this student');
+        if (duesIsExamFeeType($r['fee_type'])) Response::forbidden('Exam fees can be waived only by the exam controller or admin');
+    }
+    [$applied, $left] = duesWaive((int)$student['id'], (float)$data['amount'], $feeType ?: null, $feeId, $isAdmin);
+    if ($applied <= 0) Response::validationError(['Nothing to waive — no unpaid ' . ($feeType ?: 'fee') . ' for this student']);
+    if ($left > 0) Response::success(['applied' => $applied, 'not_applied' => $left], "Waiver of $applied applied; $left was more than the unpaid amount and was not applied");
 
     // Log waiver in settings or a waiver log table
-    Response::success(null, 'Waiver applied successfully');
+    Response::success(['applied' => $applied], 'Waiver applied successfully');
 });

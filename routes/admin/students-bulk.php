@@ -484,7 +484,7 @@ if (!function_exists('sbColumns')) {
     {
         $user = Auth::requireRole('admin');
         // requireRole() also admits users whose permissions cover the URL; bulk changes stay admin-only
-        if (!in_array('admin', (array)($user['roles'] ?? []), true)) Response::forbidden('Only an admin can import students in bulk.');
+        if (!Permissions::adminFeature($user, '/p_Xk7mN/students/bulk')) Response::forbidden('Only an admin can import students in bulk.');
         return $user;
     }
 }

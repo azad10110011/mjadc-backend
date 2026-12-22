@@ -11,7 +11,7 @@
 if (!function_exists('attendanceTeacherId')) {
 function attendanceTeacherId($user) {
     $teacherId = $_GET['teacher_id'] ?? null;
-    if ($teacherId && in_array('admin', $user['roles'])) {
+    if ($teacherId && Permissions::isAdminLike($user)) {
         return (int) $teacherId;
     }
     $teacher = Database::fetch("SELECT id FROM teachers WHERE user_id = ?", [$user['id']]);
@@ -21,7 +21,7 @@ function attendanceTeacherId($user) {
 if (!function_exists('attendancePostTeacherId')) {
 function attendancePostTeacherId($user, $data) {
     $teacherId = $data['teacher_id'] ?? null;
-    if ($teacherId && in_array('admin', $user['roles'])) {
+    if ($teacherId && Permissions::isAdminLike($user)) {
         return (int) $teacherId;
     }
     $teacher = Database::fetch("SELECT id FROM teachers WHERE user_id = ?", [$user['id']]);
@@ -288,7 +288,7 @@ $router->get('/api/teacher/attendance/report', function () {
 
     $where = 'ta.subject = ? AND ta.class = ?';
     $params = [$subject, $class];
-    $isAdmin = in_array('admin', $user['roles']);
+    $isAdmin = Permissions::isAdminLike($user);
     if (!$isAdmin || !empty($_GET['teacher_id'])) {
         $tid = attendanceTeacherId($user);
         if (!$tid) Response::success(['dates' => [], 'students' => []]);

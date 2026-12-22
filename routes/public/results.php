@@ -40,7 +40,7 @@ $router->get('/api/results/search', function () {
     // Session 100: results held for unpaid fees are not shown
     $dues = duesStatusFor([$stu], (int)$exam['year'], (string)$exam['exam_name']);
     if (duesHeld($dues[(int)$stu['id']] ?? null)) {
-        Response::error('This result is on hold because of unpaid fees. Please contact the college office.', 403);
+        Response::error((($dues[(int)$stu['id']]['hold_override'] ?? null) === 'hold' && !empty($dues[(int)$stu['id']]['all_clear'])) ? 'This result is on hold. Please contact the college office.' : 'This result is on hold because of unpaid fees. Please contact the college office.', 403);
     }
 
     $list = transcriptBuild($exam, (string)$stu['student_id'], '', true);

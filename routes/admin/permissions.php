@@ -89,3 +89,39 @@ function permissionsLoadUser(int $id): array
     $u['roles'] = $u['roles'] ? explode(',', $u['roles']) : [];
     return $u;
 }}
+
+// ---------------- Session 83: Admin Panel Access (Super Admin only) ----------------
+//   GET /api/admin/permissions/admin-panel   { keys: [...given...], items: [{key,label,group}], admins: [{id,name,email}] }
+//   PUT /api/admin/permissions/admin-panel   { keys: [...] } → the menus / features every Admin (role sub_admin) gets
+function adminPanelRequireSuper(): array
+{
+    $user = Auth::requireRole('admin');
+    if (!Permissions::isAdmin($user)) Response::forbidden('Only the Super Admin can change the Admin panel.');
+    return $user;
+}
+
+$router->get('/api/admin/permissions/admin-panel', function () {
+    adminPanelRequireSuper();
+    Permissions::ensureRoleSchema();
+    $items = array_map(fn($it) => ['key' => $it['key'], 'label' => $it['label'], 'group' => $it['group']], Permissions::adminPanelItems());
+    $admins = Database::fetchAll(
+        "SELECT u.id, u.name, u.email, u.status FROM users u JOIN user_roles r ON r.user_id = u.id AND r.role = ? ORDER BY u.name",
+        [Permissions::SUB_ADMIN]
+    );
+    Response::success(['keys' => Permissions::rolePerms(Permissions::SUB_ADMIN), 'items' => $items, 'admins' => $admins, 'super_only' => Permissions::SUPER_ONLY]);
+});
+
+$router->put('/api/admin/permissions/admin-panel', function () {
+    $user = adminPanelRequireSuper();
+    $data = json_decode(file_get_contents('php://input'), true) ?: [];
+    if (!isset($data['keys']) || !is_array($data['keys'])) Response::validationError(['keys must be a list of features']);
+    $allowed = array_flip(array_column(Permissions::adminPanelItems(), 'key'));
+    $keys = [];
+    foreach ($data['keys'] as $k) {
+        $k = (string)$k;
+        if (!isset($allowed[$k])) Response::validationError(["\"$k\" cannot be given to the Admin panel"]);
+        $keys[] = $k;
+    }
+    Permissions::setRolePerms(Permissions::SUB_ADMIN, $keys, (int)$user['id']);
+    Response::success(['keys' => Permissions::rolePerms(Permissions::SUB_ADMIN)], 'Admin panel saved');
+});

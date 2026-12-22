@@ -60,6 +60,7 @@ $router->get('/api/admin/users', function () {
 // POST /api/admin/users
 $router->post('/api/admin/users', function () {
     Auth::requireRole('admin');
+    Permissions::ensureRoleSchema(); // Session 83: role sub_admin (Admin)
 
     $data = json_decode(file_get_contents('php://input'), true);
     $validator = validate($data);
@@ -123,6 +124,7 @@ $router->post('/api/admin/users', function () {
 // PUT /api/admin/users/{id}
 $router->put('/api/admin/users/{id}', function (array $params) {
     Auth::requireRole('admin');
+    Permissions::ensureRoleSchema(); // Session 83: role sub_admin (Admin)
 
     try {
         $data = json_decode(file_get_contents('php://input'), true);

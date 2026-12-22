@@ -6,7 +6,7 @@
 // Files are public (a phone downloads them before login), stored in uploads/apps/.
 
 const APP_DL_MAX_MB = 60;          // keep below upload_max_filesize / post_max_size in backend/.htaccess (64M)
-const APP_DL_AUDIENCES = ['student', 'staff'];
+const APP_DL_AUDIENCES = ['student', 'staff', 'super']; // 'super' = Super Admin app, shown on the Super Admin login page (Session 91)
 
 function appDlEnsureSchema(): void
 {
@@ -98,7 +98,7 @@ function appDlCleanTitle($t): string
     return $t;
 }
 
-// GET /api/app-downloads?audience=student|staff  — public list for the login pages
+// GET /api/app-downloads?audience=student|staff|super  — public list for the login pages
 $router->get('/api/app-downloads', function () {
     appDlEnsureSchema();
     $aud = (string)($_GET['audience'] ?? '');
@@ -121,7 +121,7 @@ $router->post('/api/admin/app-downloads', function () {
     appDlEnsureSchema();
     appDlTooBigForServer();
     $aud = (string)($_POST['audience'] ?? '');
-    if (!in_array($aud, APP_DL_AUDIENCES, true)) Response::validationError(['audience' => 'Choose Student app or Staff app']);
+    if (!in_array($aud, APP_DL_AUDIENCES, true)) Response::validationError(['audience' => 'Choose the Student, Staff or Super Admin app']);
     $title = appDlCleanTitle($_POST['title'] ?? '');
     [$path, $name, $size] = appDlSaveApk($_FILES['file'] ?? null, $aud);
     $id = Database::insert('app_downloads', [
